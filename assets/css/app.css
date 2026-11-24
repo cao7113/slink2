@@ -10,6 +10,17 @@
 /* Required for Tailwind to automatically pick up changes in colocated CSS files in dev */
 @source "../../_build/dev/phoenix-colocated/slink/*/";
 
+/* Navigation dropdowns: open on hover/focus, or when toggled from JS. */
+.nav-tools:hover .nav-tools-menu,
+.nav-tools:focus-within .nav-tools-menu,
+.nav-tools.is-open .nav-tools-menu {
+  display: block;
+}
+
+.nav-tools.is-dismissed .nav-tools-menu {
+  display: none;
+}
+
 /* A Tailwind plugin that makes "hero-#{ICON}" classes available.
    The heroicons installation itself is managed by your mix.exs */
 @plugin "../vendor/heroicons";

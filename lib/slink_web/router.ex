@@ -3,6 +3,7 @@ defmodule SlinkWeb.Router do
 
   use AshAuthentication.Phoenix.Router
 
+  import AshAdmin.Router
   import AshAuthentication.Plug.Helpers
 
   pipeline :browser do
@@ -13,6 +14,7 @@ defmodule SlinkWeb.Router do
     plug :protect_from_forgery
     plug :put_secure_browser_headers
     plug :load_from_session
+    plug :store_return_to
   end
 
   pipeline :api do
@@ -21,20 +23,25 @@ defmodule SlinkWeb.Router do
     plug :set_actor, :user
   end
 
+  pipeline :admin do
+    plug SlinkWeb.Auth.RequireAdminPlug
+  end
+
   scope "/", SlinkWeb do
     pipe_through :browser
 
-    ash_authentication_live_session :authenticated_routes do
+    ash_authentication_live_session :authenticated_routes,
+      on_mount: [{SlinkWeb.Auth.LiveUserAuth, :live_user_required}] do
       # in each liveview, add one of the following at the top of the module:
       #
       # If an authenticated user must be present:
-      # on_mount {SlinkWeb.LiveUserAuth, :live_user_required}
+      # on_mount {SlinkWeb.Auth.LiveUserAuth, :live_user_required}
       #
       # If an authenticated user *may* be present:
-      # on_mount {SlinkWeb.LiveUserAuth, :live_user_optional}
+      # on_mount {SlinkWeb.Auth.LiveUserAuth, :live_user_optional}
       #
       # If an authenticated user must *not* be present:
-      # on_mount {SlinkWeb.LiveUserAuth, :live_no_user}
+      # on_mount {SlinkWeb.Auth.LiveUserAuth, :live_no_user}
     end
   end
 
@@ -42,32 +49,24 @@ defmodule SlinkWeb.Router do
     pipe_through :browser
 
     get "/", PageController, :home
+
+    get "/auth/sign-in-with-return", AuthController, :sign_in_with_return
+
     auth_routes AuthController, Slink.Accounts.User, path: "/auth"
 
     sign_out_route AuthController, "/sign-out",
-      overrides: [SlinkWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
+      overrides: [
+        SlinkWeb.Auth.AuthenticationOverrides,
+        AshAuthentication.Phoenix.Overrides.Default
+      ]
 
-    # Remove these if you'd like to use your own authentication views
-    sign_in_route register_path: "/register",
-                  reset_path: "/reset",
-                  auth_routes_prefix: "/auth",
-                  on_mount: [{SlinkWeb.LiveUserAuth, :live_no_user}],
-                  overrides: [SlinkWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
-
-    # Remove this if you do not want to use the reset password feature
-    reset_route auth_routes_prefix: "/auth",
-                overrides: [SlinkWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
-
-    # Remove this if you do not use the confirmation strategy
-    confirm_route Slink.Accounts.User, :confirm_new_user,
-      auth_routes_prefix: "/auth",
-      overrides: [SlinkWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
-
-    # Remove this if you do not use the magic link strategy.
-    magic_sign_in_route(Slink.Accounts.User, :magic_link,
-      auth_routes_prefix: "/auth",
-      overrides: [SlinkWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
-    )
+    sign_in_route auth_routes_prefix: "/auth",
+                  layout: {SlinkWeb.Layouts, :auth},
+                  on_mount: [{SlinkWeb.Auth.LiveUserAuth, :live_no_user}],
+                  overrides: [
+                    SlinkWeb.Auth.AuthenticationOverrides,
+                    AshAuthentication.Phoenix.Overrides.Default
+                  ]
   end
 
   # Other scopes may use custom stacks.
@@ -91,13 +90,31 @@ defmodule SlinkWeb.Router do
     end
   end
 
-  if Application.compile_env(:slink, :dev_routes) do
-    import AshAdmin.Router
+  scope "/" do
+    pipe_through [:browser, :admin]
 
-    scope "/admin" do
-      pipe_through :browser
+    ash_admin "/admin",
+      on_mount: [
+        AshAuthentication.Phoenix.LiveSession,
+        {SlinkWeb.Auth.LiveAdminAuth, :ash_admin}
+      ],
+      session: [{AshAuthentication.Phoenix.LiveSession, :generate_session, [nil, []]}]
+  end
 
-      ash_admin "/"
+  defp store_return_to(%{request_path: "/" <> _} = conn, _opts) do
+    path = conn.request_path
+
+    skip? =
+      conn.assigns[:current_user] ||
+        String.starts_with?(path, ["/auth", "/sign-in", "/sign-out", "/dev", "/assets"]) ||
+        conn.method != "GET"
+
+    if skip? do
+      conn
+    else
+      return_to = path <> if(conn.query_string == "", do: "", else: "?" <> conn.query_string)
+
+      Plug.Conn.put_session(conn, :return_to, return_to)
     end
   end
 end

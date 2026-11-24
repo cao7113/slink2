@@ -20,7 +20,25 @@ if System.get_env("PHX_SERVER") do
   config :slink, SlinkWeb.Endpoint, server: true
 end
 
-config :slink, SlinkWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+config :slink, SlinkWeb.Endpoint,
+  http: [
+    port:
+      String.to_integer(
+        System.get_env("PORT", if(config_env() == :dev, do: "4004", else: "4000"))
+      )
+  ]
+
+oidc_issuer = System.get_env("SLINK_OIDC_ISSUER", "http://localhost:4000")
+
+config :slink,
+  oidc_client_id: System.get_env("SLINK_OIDC_CLIENT_ID", "00000000-0000-7000-8000-000000000005"),
+  oidc_issuer: oidc_issuer,
+  oidc_authorization_url:
+    System.get_env(
+      "SLINK_OIDC_AUTHORIZATION_URL",
+      "#{String.trim_trailing(oidc_issuer, "/")}/settings/apps"
+    ),
+  oidc_redirect_uri: System.get_env("SLINK_OIDC_REDIRECT_URI", "http://localhost:4004/auth")
 
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
@@ -95,6 +113,7 @@ if config_env() == :prod do
       )
 
   config :slink,
+    master_email: System.get_env("MASTER_EMAIL"),
     token_signing_secret:
       System.get_env("TOKEN_SIGNING_SECRET") ||
         raise("Missing environment variable `TOKEN_SIGNING_SECRET`!")

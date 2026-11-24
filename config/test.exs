@@ -1,6 +1,8 @@
 import Config
 
 config :slink, token_signing_secret: "KVKw46+5NVs26nGrZg5DBXfTm5Uq4iyf"
+# `mix dev.admin` reads this through `Slink.Admins.master_email/0`.
+config :slink, master_email: "admin@l.h"
 config :bcrypt_elixir, log_rounds: 1
 
 config :ash,

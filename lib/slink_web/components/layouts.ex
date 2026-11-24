@@ -11,6 +11,8 @@ defmodule SlinkWeb.Layouts do
   # and other static content.
   embed_templates "layouts/*"
 
+  @dev_routes Application.compile_env(:slink, :dev_routes, false)
+
   @doc """
   Renders your app layout.
 
@@ -31,41 +33,166 @@ defmodule SlinkWeb.Layouts do
     default: nil,
     doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
 
+  attr :current_user, :map, default: nil
+
   slot :inner_block, required: true
 
   def app(assigns) do
+    assigns =
+      assigns
+      |> assign(:dev_routes_enabled, @dev_routes)
+      |> assign(
+        :admin?,
+        assigns.current_user && Slink.Admins.admin?(assigns.current_user)
+      )
+
     ~H"""
-    <header class="navbar px-4 sm:px-6 lg:px-8">
-      <div class="flex-1">
-        <a href="/" class="flex-1 flex w-fit items-center gap-2">
-          <img src={~p"/images/logo.svg"} width="36" />
-          <span class="text-sm font-semibold">v{Application.spec(:phoenix, :vsn)}</span>
+    <header class="border-b border-slate-200/80 bg-white/90">
+      <nav
+        aria-label="Main navigation"
+        class="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8"
+      >
+        <a href="/" class="flex items-center gap-2.5" aria-label="Slink home">
+          <span class="flex size-9 items-center justify-center rounded-xl bg-slate-950 text-indigo-300">
+            <.icon name="hero-bookmark" class="size-5" />
+          </span>
+          <span class="text-lg font-semibold tracking-tight text-slate-950">slink2</span>
         </a>
-      </div>
-      <div class="flex-none">
-        <ul class="flex px-1 space-x-4 items-center">
-          <li>
-            <a href="https://phoenixframework.org/" class="btn btn-ghost">Website</a>
-          </li>
-          <li>
-            <a href="https://github.com/phoenixframework/phoenix" class="btn btn-ghost">GitHub</a>
-          </li>
-          <li>
-            <.theme_toggle />
-          </li>
-          <li>
-            <a href="https://phoenix.hexdocs.pm/overview.html" class="btn btn-primary">
-              Get Started <span aria-hidden="true">&rarr;</span>
+        <div class="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 sm:gap-6">
+          <a
+            href="/"
+            class="hidden text-sm font-semibold text-slate-700 transition hover:text-slate-950 sm:block"
+          >
+            Home
+          </a>
+
+          <div :if={@dev_routes_enabled} id="dev-tools" class="nav-tools group relative">
+            <button
+              id="dev-tools-toggle"
+              type="button"
+              aria-expanded="false"
+              aria-controls="dev-tools-menu"
+              class="flex cursor-pointer items-center gap-1 text-sm font-semibold text-slate-600 transition hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-700"
+            >
+              Dev
+              <.icon
+                name="hero-chevron-down"
+                class="size-4 transition group-hover:rotate-180 group-focus-within:rotate-180"
+              />
+            </button>
+            <div
+              id="dev-tools-menu"
+              class="nav-tools-menu absolute right-0 top-full z-50 hidden w-48 pt-2"
+            >
+              <div class="rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg shadow-slate-950/10">
+                <a
+                  href="/dev/dashboard"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"
+                >
+                  Live Dashboard
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div :if={@admin?} id="admin-tools" class="nav-tools group relative">
+            <button
+              id="admin-tools-toggle"
+              type="button"
+              aria-expanded="false"
+              aria-controls="admin-tools-menu"
+              class="flex cursor-pointer items-center gap-1 text-sm font-semibold text-slate-600 transition hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-700"
+            >
+              Admin
+              <.icon
+                name="hero-chevron-down"
+                class="size-4 transition group-hover:rotate-180 group-focus-within:rotate-180"
+              />
+            </button>
+            <div
+              id="admin-tools-menu"
+              class="nav-tools-menu absolute right-0 top-full z-50 hidden w-48 pt-2"
+            >
+              <div class="rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg shadow-slate-950/10">
+                <a
+                  id="admin-dashboard-link"
+                  href="/admin"
+                  class="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"
+                >
+                  Admin dashboard
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <%= if @current_user do %>
+            <div id="user-tools" class="nav-tools group relative">
+              <button
+                id="user-tools-toggle"
+                type="button"
+                aria-expanded="false"
+                aria-controls="user-tools-menu"
+                class="flex min-w-0 cursor-pointer items-center gap-1 text-sm font-medium text-slate-600 transition hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-700"
+              >
+                <span
+                  id="current-user-email"
+                  class="max-w-[9rem] truncate sm:max-w-none"
+                  title={@current_user.email}
+                >
+                  {@current_user.email}
+                </span>
+                <span :if={@admin?} id="current-user-admin" class="shrink-0 text-slate-500">
+                  (admin)
+                </span>
+                <.icon
+                  name="hero-chevron-down"
+                  class="size-4 transition group-hover:rotate-180 group-focus-within:rotate-180"
+                />
+              </button>
+              <div
+                id="user-tools-menu"
+                class="nav-tools-menu absolute right-0 top-full z-50 hidden w-48 pt-2"
+              >
+                <div class="rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg shadow-slate-950/10">
+                  <a
+                    id="oidc-authorization-link"
+                    href={Application.fetch_env!(:slink, :oidc_authorization_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"
+                  >
+                    OIDC Grants
+                  </a>
+                  <.link
+                    id="sign-out-link"
+                    href="/sign-out"
+                    method="delete"
+                    class="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"
+                  >
+                    Sign out
+                  </.link>
+                </div>
+              </div>
+            </div>
+          <% else %>
+            <a
+              id="sign-in-link"
+              href="/auth/user/authx"
+              class="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-600/20 transition hover:-translate-y-0.5 hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700"
+            >
+              Sign in with Authx
             </a>
-          </li>
-        </ul>
-      </div>
+          <% end %>
+
+          <.theme_toggle />
+        </div>
+      </nav>
     </header>
 
-    <main class="px-4 py-20 sm:px-6 lg:px-8">
-      <div class="mx-auto max-w-2xl space-y-4">
-        {render_slot(@inner_block)}
-      </div>
+    <main class="mx-auto max-w-7xl px-5 sm:px-8">
+      {render_slot(@inner_block)}
     </main>
 
     <.flash_group flash={@flash} />

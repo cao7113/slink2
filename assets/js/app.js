@@ -32,6 +32,66 @@ const liveSocket = new LiveSocket("/live", Socket, {
   hooks: {...colocatedHooks},
 })
 
+// Navigation dropdowns (Dev / Admin / user menus).
+const closeNavTools = menu => {
+  menu.classList.remove("is-open")
+  menu.querySelector("button[aria-controls]").setAttribute("aria-expanded", "false")
+}
+
+document.addEventListener("click", event => {
+  const toggle = event.target.closest(".nav-tools > button[aria-controls]")
+  if (!toggle) return
+
+  const menu = toggle.parentElement
+  menu.classList.remove("is-dismissed")
+  const isOpen = menu.classList.toggle("is-open")
+  if (!isOpen) menu.classList.add("is-dismissed")
+  toggle.setAttribute("aria-expanded", String(isOpen))
+})
+
+document.addEventListener("pointerover", event => {
+  const menu = event.target.closest(".nav-tools")
+  if (menu && !menu.contains(event.relatedTarget)) {
+    menu.classList.remove("is-dismissed")
+    menu.querySelector("button[aria-controls]").setAttribute("aria-expanded", "true")
+  }
+})
+
+document.addEventListener("focusin", event => {
+  const menu = event.target.closest(".nav-tools")
+  if (menu && !menu.contains(event.relatedTarget)) {
+    menu.classList.remove("is-dismissed")
+    menu.querySelector("button[aria-controls]").setAttribute("aria-expanded", "true")
+  }
+})
+
+document.addEventListener("focusout", event => {
+  const menu = event.target.closest(".nav-tools")
+  if (menu && !menu.contains(event.relatedTarget) && !menu.matches(":hover")) closeNavTools(menu)
+})
+
+document.addEventListener("pointerout", event => {
+  const menu = event.target.closest(".nav-tools")
+  if (!menu || menu.contains(event.relatedTarget)) return
+
+  const activeElement = document.activeElement
+  const keyboardFocused = activeElement instanceof HTMLElement &&
+    menu.contains(activeElement) && activeElement.matches(":focus-visible")
+  if (!keyboardFocused) {
+    closeNavTools(menu)
+    if (activeElement instanceof HTMLElement && menu.contains(activeElement)) activeElement.blur()
+  }
+})
+
+document.addEventListener("pointerdown", event => {
+  document.querySelectorAll(".nav-tools").forEach(menu => {
+    if (!menu.contains(event.target)) {
+      closeNavTools(menu)
+      if (menu.contains(document.activeElement)) document.activeElement.blur()
+    }
+  })
+})
+
 // Show progress bar on live navigation and form submits
 topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))

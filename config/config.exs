@@ -7,6 +7,16 @@
 # General application configuration
 import Config
 
+# AshAuthentication's default adapter is the raw `Finch` module, but Assent
+# expects a module implementing `request/5`. Use Assent's Finch adapter so OIDC
+# discovery, token exchange and userinfo requests work.
+config :ash_authentication,
+  http_adapter: {Assent.HTTPAdapter.Finch, supervisor: AshAuthentication.Finch}
+
+# AshAdmin uses the signed-in user as the actor, but the admin dashboard is
+# gated by `SlinkWeb.Auth.LiveAdminAuth` and `SlinkWeb.Auth.RequireAdminPlug`.
+config :ash_admin, :actor_plug, SlinkWeb.Auth.AdminActorPlug
+
 # These enable behaviors that will become the default in the next major
 # version of Ash. Setting them now opts your application into the new
 # behavior and ensures a seamless upgrade. See the backwards compatibility
@@ -63,7 +73,7 @@ config :spark,
 config :slink,
   ecto_repos: [Slink.Repo],
   generators: [timestamp_type: :utc_datetime],
-  ash_domains: [Slink.Accounts]
+  ash_domains: [Slink.Accounts, Slink.Admins.Domain, Slink.Audit]
 
 # Configure the endpoint
 config :slink, SlinkWeb.Endpoint,

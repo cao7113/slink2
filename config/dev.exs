@@ -59,6 +59,12 @@ config :slink, SlinkWeb.Endpoint,
 # Enable dev routes for dashboard and mailbox
 config :slink, dev_routes: true, token_signing_secret: "aSdaSZH8kuQ5tG91UwUn7gNAiP9z+h8m"
 
+# Read by `Slink.Admins.master_email/0` and `mix dev.admin`.
+config :slink, master_email: "admin@l.h"
+
+# Authx's LiveDebugger uses 4007, so Slink must use a different port.
+config :live_debugger, port: 4009
+
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"
 

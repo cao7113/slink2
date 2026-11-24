@@ -4,21 +4,35 @@ defmodule Slink.Accounts.User do
     domain: Slink.Accounts,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshAuthentication]
+    extensions: [AshAuthentication, AshAdmin.Resource]
+
+  admin do
+    table_columns [:email]
+    actor? true
+  end
 
   authentication do
-    add_ons do
-      log_out_everywhere do
-        apply_on_password_change? true
-      end
-    end
-
     tokens do
       enabled? true
       token_resource Slink.Accounts.Token
       signing_secret Slink.Secrets
       store_all_tokens? true
       require_token_presence_for_authentication? true
+    end
+
+    strategies do
+      oidc :authx do
+        client_id Slink.Secrets
+        base_url Slink.Secrets
+        redirect_uri Slink.Secrets
+        identity_resource Slink.Accounts.UserIdentity
+
+        client_authentication_method "none"
+        code_verifier true
+        nonce true
+        trust_email_verified? true
+        authorization_params scope: "email"
+      end
     end
   end
 
@@ -36,6 +50,26 @@ defmodule Slink.Accounts.User do
       get? true
       prepare AshAuthentication.Preparations.FilterBySubject
     end
+
+    read :get_by_email do
+      description "Looks up a user by their email"
+      get_by :email
+    end
+
+    create :register_with_authx do
+      description "Register or link a user from an Authx OIDC login."
+
+      argument :user_info, :map, allow_nil?: false
+      argument :oauth_tokens, :map, allow_nil?: false, sensitive?: true
+
+      upsert? true
+      upsert_identity :unique_email
+      upsert_fields [:email]
+
+      change AshAuthentication.GenerateTokenChange
+      change Slink.Accounts.Changes.SetEmailFromUserInfo
+      change AshAuthentication.Strategy.OAuth2.IdentityChange
+    end
   end
 
   policies do
@@ -46,5 +80,14 @@ defmodule Slink.Accounts.User do
 
   attributes do
     uuid_primary_key :id
+
+    attribute :email, :ci_string do
+      allow_nil? false
+      public? true
+    end
+  end
+
+  identities do
+    identity :unique_email, [:email]
   end
 end
