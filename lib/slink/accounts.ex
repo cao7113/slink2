@@ -6,9 +6,10 @@ defmodule Slink.Accounts do
   end
 
   resources do
-    resource Slink.Accounts.Token
     resource Slink.Accounts.User
     resource Slink.Accounts.UserIdentity
+    resource Slink.Accounts.Token
+    resource Slink.Accounts.ApiKey
   end
 
   require Ash.Query

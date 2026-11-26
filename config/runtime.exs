@@ -30,6 +30,16 @@ config :slink, SlinkWeb.Endpoint,
 
 oidc_issuer = System.get_env("SLINK_OIDC_ISSUER", "http://localhost:4000")
 
+# The unpacked extension key in extension/wxt.config.ts fixes the extension id,
+# so this chromiumapp.org callback is stable in development.
+extension_oidc_redirect_uris =
+  System.get_env("SLINK_EXTENSION_OIDC_REDIRECT_URIS") ||
+    if config_env() == :dev do
+      "https://oighpghbpdkkfkilbhkmiladpiohklae.chromiumapp.org/"
+    else
+      ""
+    end
+
 config :slink,
   oidc_client_id: System.get_env("SLINK_OIDC_CLIENT_ID", "00000000-0000-7000-8000-000000000005"),
   oidc_issuer: oidc_issuer,
@@ -38,7 +48,10 @@ config :slink,
       "SLINK_OIDC_AUTHORIZATION_URL",
       "#{String.trim_trailing(oidc_issuer, "/")}/settings/apps"
     ),
-  oidc_redirect_uri: System.get_env("SLINK_OIDC_REDIRECT_URI", "http://localhost:4004/auth")
+  oidc_redirect_uri: System.get_env("SLINK_OIDC_REDIRECT_URI", "http://localhost:4004/auth"),
+  extension_oidc_client_id:
+    System.get_env("SLINK_EXTENSION_OIDC_CLIENT_ID", "00000000-0000-7000-8000-000000000006"),
+  extension_oidc_redirect_uris: String.split(extension_oidc_redirect_uris, ",", trim: true)
 
 if config_env() == :dev do
   # Reload browser tabs when matching files change.

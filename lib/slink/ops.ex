@@ -33,4 +33,36 @@ defmodule Slink.Ops do
     Admins.master_email()
     |> bootstrap_admin()
   end
+
+  @doc """
+  Grants link submission access to the user identified by `user_ref`.
+
+  Records the grant time in `allow_submit_at`. Returns `{:ok, user}` or
+  `{:error, reason}`.
+  """
+  def grant_submit_access(user_ref) when is_binary(user_ref) do
+    update_submit_access(user_ref, :grant_submit_access)
+  end
+
+  def grant_submit_access(_user_ref), do: {:error, :user_not_found}
+
+  @doc """
+  Revokes link submission access by clearing `allow_submit_at`.
+  """
+  def revoke_submit_access(user_ref) when is_binary(user_ref) do
+    update_submit_access(user_ref, :revoke_submit_access)
+  end
+
+  def revoke_submit_access(_user_ref), do: {:error, :user_not_found}
+
+  defp update_submit_access(user_ref, action) do
+    with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(user_ref) do
+      user
+      |> Ash.Changeset.for_update(action, %{})
+      |> Ash.update(domain: Slink.Accounts, authorize?: false)
+    else
+      {:ok, nil} -> {:error, :user_not_found}
+      error -> error
+    end
+  end
 end

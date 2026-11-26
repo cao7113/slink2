@@ -7,7 +7,8 @@ defmodule Slink.Accounts.User do
     extensions: [AshAuthentication, AshAdmin.Resource]
 
   admin do
-    table_columns [:email]
+    table_columns [:email, :allow_submit_at]
+    update_actions [:grant_submit_access, :revoke_submit_access]
     actor? true
   end
 
@@ -32,6 +33,11 @@ defmodule Slink.Accounts.User do
         nonce true
         trust_email_verified? true
         authorization_params scope: "email"
+      end
+
+      api_key :api_key do
+        api_key_relationship :valid_api_keys
+        api_key_hash_attribute :api_key_hash
       end
     end
   end
@@ -70,11 +76,38 @@ defmodule Slink.Accounts.User do
       change Slink.Accounts.Changes.SetEmailFromUserInfo
       change AshAuthentication.Strategy.OAuth2.IdentityChange
     end
+
+    update :grant_submit_access do
+      description "Grants link submission access as of now. Administrators only."
+
+      require_atomic? false
+
+      change Slink.Accounts.Changes.GrantSubmitAccess
+      change Slink.Accounts.Changes.RecordSubmitEligibilityEvent
+    end
+
+    update :revoke_submit_access do
+      description "Revokes link submission access. Administrators only."
+
+      require_atomic? false
+
+      change set_attribute(:allow_submit_at, nil)
+      change Slink.Accounts.Changes.RecordSubmitEligibilityEvent
+    end
+
+    read :sign_in_with_api_key do
+      argument :api_key, :string, allow_nil?: false
+      prepare AshAuthentication.Strategy.ApiKey.SignInPreparation
+    end
   end
 
   policies do
     bypass AshAuthentication.Checks.AshAuthenticationInteraction do
       authorize_if always()
+    end
+
+    policy action([:grant_submit_access, :revoke_submit_access]) do
+      authorize_if Slink.Admins.Checks.AdminCheck
     end
   end
 
@@ -84,6 +117,22 @@ defmodule Slink.Accounts.User do
     attribute :email, :ci_string do
       allow_nil? false
       public? true
+    end
+
+    attribute :allow_submit_at, :utc_datetime_usec do
+      allow_nil? true
+      public? true
+
+      description """
+      When non-nil, the user may create links. The value records when
+      submission access was granted; it is managed by administrators.
+      """
+    end
+  end
+
+  relationships do
+    has_many :valid_api_keys, Slink.Accounts.ApiKey do
+      filter expr(valid)
     end
   end
 

@@ -21,6 +21,11 @@ defmodule SlinkWeb.Router do
     plug :accepts, ["json"]
     plug :load_from_bearer
     plug :set_actor, :user
+
+    plug AshAuthentication.Strategy.ApiKey.Plug,
+      resource: Slink.Accounts.User,
+      # if you want to require an api key to be supplied, set `required?` to true
+      required?: false
   end
 
   pipeline :admin do
@@ -69,10 +74,13 @@ defmodule SlinkWeb.Router do
                   ]
   end
 
-  # Other scopes may use custom stacks.
-  # scope "/api", SlinkWeb do
-  #   pipe_through :api
-  # end
+  scope "/api", SlinkWeb do
+    pipe_through :api
+
+    post "/extension/authx", ExtensionAuthController, :authx
+    get "/extension/me", ExtensionAuthController, :me
+    delete "/extension/session", ExtensionAuthController, :revoke
+  end
 
   # Enable LiveDashboard in development
   if Application.compile_env(:slink, :dev_routes) do
@@ -88,6 +96,16 @@ defmodule SlinkWeb.Router do
 
       live_dashboard "/dashboard", metrics: SlinkWeb.Telemetry
     end
+  end
+
+  scope "/api/json" do
+    pipe_through [:api]
+
+    forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
+      path: "/api/json/open_api",
+      default_model_expand_depth: 4
+
+    forward "/", SlinkWeb.AshJsonApiRouter
   end
 
   scope "/" do

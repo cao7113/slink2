@@ -15,7 +15,8 @@ defmodule SlinkWeb.Auth.AdminActorPlug do
       actor_paused: false,
       authorizing: false,
       actor_tenant: session["tenant"],
-      tenant: session["tenant"]
+      tenant: session["tenant"],
+      actor_controls?: true
     ]
   end
 

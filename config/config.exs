@@ -7,6 +7,16 @@
 # General application configuration
 import Config
 
+config :mime,
+  extensions: %{"json" => "application/vnd.api+json"},
+  types: %{"application/vnd.api+json" => ["json"]}
+
+config :ash_admin, :title, "Slink Admin"
+
+config :ash_json_api,
+  show_public_calculations_when_loaded?: false,
+  authorize_update_destroy_with_error?: true
+
 # AshAuthentication's default adapter is the raw `Finch` module, but Assent
 # expects a module implementing `request/5`. Use Assent's Finch adapter so OIDC
 # discovery, token exchange and userinfo requests work.
@@ -44,6 +54,7 @@ config :spark,
     remove_parens?: true,
     "Ash.Resource": [
       section_order: [
+        :json_api,
         :admin,
         :authentication,
         :token,
@@ -66,14 +77,27 @@ config :spark,
       ]
     ],
     "Ash.Domain": [
-      section_order: [:admin, :resources, :policies, :authorization, :domain, :execution]
+      section_order: [
+        :json_api,
+        :admin,
+        :resources,
+        :policies,
+        :authorization,
+        :domain,
+        :execution
+      ]
     ]
   ]
 
 config :slink,
   ecto_repos: [Slink.Repo],
   generators: [timestamp_type: :utc_datetime],
-  ash_domains: [Slink.Accounts, Slink.Admins.Domain, Slink.Audit]
+  ash_domains: [
+    Slink.Links,
+    Slink.Accounts,
+    Slink.Admins.Domain,
+    Slink.Audit
+  ]
 
 # Configure the endpoint
 config :slink, SlinkWeb.Endpoint,

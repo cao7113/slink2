@@ -119,9 +119,10 @@ defmodule SlinkWeb.Layouts do
                 <a
                   id="admin-dashboard-link"
                   href="/admin"
+                  target="_blank"
                   class="block rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"
                 >
-                  Admin dashboard
+                  Dashboard
                 </a>
               </div>
             </div>
