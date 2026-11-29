@@ -5,8 +5,8 @@ export type Credentials = {
   expiresAt: string;
 };
 
-export function credentialsKey(apiBaseUrl: string): string {
-  return `credentials:${apiBaseUrl}`;
+export function credentialsKey(origin: string): string {
+  return `credentials:${origin}`;
 }
 
 export function isCredentials(value: unknown): value is Credentials {

@@ -25,7 +25,7 @@ defmodule Slink.Links.UserLinkTest do
     assert length(rows) == 1
   end
 
-  test "private links cannot be collected" do
+  test "private links cannot be collected by other users" do
     alice = Fixtures.eligible_user_fixture("alice-private-collect@example.com")
     bob = Fixtures.user_fixture("bob-private-collect@example.com")
 
@@ -33,6 +33,106 @@ defmodule Slink.Links.UserLinkTest do
 
     assert {:error, %Ash.Error.Invalid{}} = collect(bob, link)
     assert Ash.read!(UserLink, domain: Slink.Links, authorize?: false) == []
+  end
+
+  test "the submitter may collect their own private link" do
+    alice = Fixtures.eligible_user_fixture("alice-own-private@example.com")
+
+    link = Fixtures.link_fixture(alice, %{visibility: :private})
+
+    collection = Fixtures.collect_fixture(alice, link)
+    assert collection.user_id == alice.id
+    assert collection.link_id == link.id
+  end
+
+  test "collect/3 stores an optional personal note on first collection only" do
+    alice = Fixtures.eligible_user_fixture("alice-note@example.com")
+    link = Fixtures.link_fixture(alice)
+
+    refute UserLink.collected?(alice, link.id)
+
+    assert {:ok, first} = UserLink.collect(alice, link.id, personal_note: "First note")
+    assert first.personal_note == "First note"
+    assert UserLink.collected?(alice, link.id)
+
+    assert {:ok, second} = UserLink.collect(alice, link.id, personal_note: "Second note")
+    assert second.id == first.id
+    assert second.personal_note == "First note"
+  end
+
+  test "collect/3 stores an optional private title on first collection only" do
+    alice = Fixtures.eligible_user_fixture("alice-title@example.com")
+    link = Fixtures.link_fixture(alice)
+
+    assert {:ok, first} = UserLink.collect(alice, link.id, title: "My title")
+    assert first.title == "My title"
+
+    assert {:ok, second} = UserLink.collect(alice, link.id, title: "Other title")
+    assert second.id == first.id
+    assert second.title == "My title"
+  end
+
+  test "title defaults to nil and falls back to the link title" do
+    alice = Fixtures.eligible_user_fixture("alice-title-nil@example.com")
+    link = Fixtures.link_fixture(alice, %{title: "Shared title"})
+
+    assert {:ok, user_link} = UserLink.collect(alice, link.id)
+    assert user_link.title == nil
+    assert link.title == "Shared title"
+  end
+
+  test "fetch/2 returns the collection or nil" do
+    alice = Fixtures.eligible_user_fixture("alice-fetch@example.com")
+    bob = Fixtures.user_fixture("bob-fetch@example.com")
+    link = Fixtures.link_fixture(alice)
+
+    assert {:ok, nil} = UserLink.fetch(bob, link.id)
+
+    collection = Fixtures.collect_fixture(bob, link)
+
+    assert {:ok, %UserLink{id: id}} = UserLink.fetch(bob, link.id)
+    assert id == collection.id
+    assert {:ok, nil} = UserLink.fetch(alice, link.id)
+  end
+
+  test "update_personal accepts a title override" do
+    alice = Fixtures.eligible_user_fixture("alice-title-update@example.com")
+    link = Fixtures.link_fixture(alice)
+    collection = Fixtures.collect_fixture(alice, link)
+
+    assert {:ok, updated} =
+             collection
+             |> Ash.Changeset.for_update(:update_personal, %{title: "Renamed"}, actor: alice)
+             |> Ash.update(domain: Slink.Links, actor: alice, authorize?: true)
+
+    assert updated.title == "Renamed"
+
+    assert {:ok, cleared} =
+             updated
+             |> Ash.Changeset.for_update(:update_personal, %{title: nil}, actor: alice)
+             |> Ash.update(domain: Slink.Links, actor: alice, authorize?: true)
+
+    assert cleared.title == nil
+  end
+
+  test "collected?/2 is scoped to the given actor" do
+    alice = Fixtures.eligible_user_fixture("alice-collected-scope@example.com")
+    bob = Fixtures.user_fixture("bob-collected-scope@example.com")
+    link = Fixtures.link_fixture(alice)
+
+    Fixtures.collect_fixture(bob, link)
+
+    assert UserLink.collected?(bob, link.id)
+    refute UserLink.collected?(alice, link.id)
+  end
+
+  test "UserLink.collect/3 rejects unknown options" do
+    alice = Fixtures.eligible_user_fixture("alice-note-unknown@example.com")
+    link = Fixtures.link_fixture(alice)
+
+    assert_raise ArgumentError, ~r/unknown collect options/, fn ->
+      UserLink.collect(alice, link.id, note: "typo")
+    end
   end
 
   test "guests cannot collect links" do

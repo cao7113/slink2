@@ -17,19 +17,12 @@ defmodule Slink.Links.Changes.PrepareUrl do
     if Ash.Changeset.changing_attribute?(changeset, :url) do
       url = Ash.Changeset.get_attribute(changeset, :url)
 
-      case UrlNormalizer.normalize(url) do
+      case UrlNormalizer.normalize_for_changeset(url) do
         {:ok, normalized} ->
           put_normalized_url(changeset, normalized)
 
-        {:error, reason} ->
-          Ash.Changeset.add_error(
-            changeset,
-            Ash.Error.Changes.InvalidAttribute.exception(
-              field: :url,
-              value: url,
-              message: message(reason)
-            )
-          )
+        {:error, error} ->
+          Ash.Changeset.add_error(changeset, error)
       end
     else
       changeset
@@ -58,11 +51,4 @@ defmodule Slink.Links.Changes.PrepareUrl do
     })
     |> Ash.create(domain: Slink.Links, authorize?: false)
   end
-
-  defp message(:empty), do: "is required"
-  defp message(:whitespace), do: "must not contain whitespace"
-  defp message(:unsupported_scheme), do: "must use http or https"
-  defp message(:missing_host), do: "must include a host"
-  defp message(:invalid_query), do: "contains an invalid query string"
-  defp message(_reason), do: "is not a valid URL"
 end

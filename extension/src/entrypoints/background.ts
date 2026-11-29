@@ -54,6 +54,7 @@ type TokenResponse = {
 
 type CollectResponse = {
   link_id: string;
+  action: 'created' | 'collected' | 'already_collected';
   created: boolean;
   already_collected: boolean;
 };
@@ -208,7 +209,7 @@ async function setSetting(key: string, enabled: boolean): Promise<void> {
 
 async function checkConnection(environment: Environment): Promise<ConnectionStatus> {
   try {
-    const response = await fetch(new URL('/api/json/open_api', environment.apiBaseUrl), {
+    const response = await fetch(new URL('/api/json/open_api', environment.origin), {
       redirect: 'error',
       signal: AbortSignal.timeout(3000),
     });
@@ -220,8 +221,8 @@ async function checkConnection(environment: Environment): Promise<ConnectionStat
   }
 }
 
-async function readCredentials(apiBaseUrl: string): Promise<Credentials | null> {
-  const key = credentialsKey(apiBaseUrl);
+async function readCredentials(origin: string): Promise<Credentials | null> {
+  const key = credentialsKey(origin);
   const stored = await browser.storage.local.get(key);
   const value = stored[key];
 
@@ -231,32 +232,32 @@ async function readCredentials(apiBaseUrl: string): Promise<Credentials | null> 
   return value;
 }
 
-async function writeCredentials(apiBaseUrl: string, credentials: Credentials): Promise<void> {
-  await browser.storage.local.set({ [credentialsKey(apiBaseUrl)]: credentials });
+async function writeCredentials(origin: string, credentials: Credentials): Promise<void> {
+  await browser.storage.local.set({ [credentialsKey(origin)]: credentials });
 }
 
-async function clearCredentials(apiBaseUrl: string): Promise<void> {
-  await browser.storage.local.remove(credentialsKey(apiBaseUrl));
+async function clearCredentials(origin: string): Promise<void> {
+  await browser.storage.local.remove(credentialsKey(origin));
 }
 
 async function getAccount(environment: Environment): Promise<AccountState> {
-  const credentials = await readCredentials(environment.apiBaseUrl);
+  const credentials = await readCredentials(environment.origin);
   if (!credentials) return { status: 'signed_out' };
 
   if (isExpired(credentials)) {
-    await clearCredentials(environment.apiBaseUrl);
+    await clearCredentials(environment.origin);
     return { status: 'signed_out' };
   }
 
   try {
-    const response = await fetch(new URL('/api/extension/me', environment.apiBaseUrl), {
+    const response = await fetch(new URL('/api/extension/me', environment.origin), {
       headers: { Authorization: `Bearer ${credentials.token}` },
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
     });
 
     if (response.status === 401) {
-      await clearCredentials(environment.apiBaseUrl);
+      await clearCredentials(environment.origin);
       return { status: 'signed_out' };
     }
 
@@ -272,19 +273,19 @@ async function getAccount(environment: Environment): Promise<AccountState> {
   }
 }
 
-function pendingAuthKey(apiBaseUrl: string): string {
-  return `authRequest:${apiBaseUrl}`;
+function pendingAuthKey(origin: string): string {
+  return `authRequest:${origin}`;
 }
 
 async function savePendingAuth(
-  apiBaseUrl: string,
+  origin: string,
   request: PendingAuthRequest,
 ): Promise<void> {
-  await browser.storage.session.set({ [pendingAuthKey(apiBaseUrl)]: request });
+  await browser.storage.session.set({ [pendingAuthKey(origin)]: request });
 }
 
-async function readPendingAuth(apiBaseUrl: string): Promise<PendingAuthRequest> {
-  const key = pendingAuthKey(apiBaseUrl);
+async function readPendingAuth(origin: string): Promise<PendingAuthRequest> {
+  const key = pendingAuthKey(origin);
   const stored = await browser.storage.session.get(key);
   const value = stored[key];
 
@@ -293,8 +294,8 @@ async function readPendingAuth(apiBaseUrl: string): Promise<PendingAuthRequest> 
   return value;
 }
 
-async function removePendingAuth(apiBaseUrl: string): Promise<void> {
-  await browser.storage.session.remove(pendingAuthKey(apiBaseUrl));
+async function removePendingAuth(origin: string): Promise<void> {
+  await browser.storage.session.remove(pendingAuthKey(origin));
 }
 
 async function connectAccount(environment: Environment): Promise<AuthResult> {
@@ -309,7 +310,7 @@ async function connectAccount(environment: Environment): Promise<AuthResult> {
   const nonce = randomToken(32);
   const redirectUri = browser.identity.getRedirectURL();
 
-  await savePendingAuth(environment.apiBaseUrl, { verifier, state, nonce, redirectUri });
+  await savePendingAuth(environment.origin, { verifier, state, nonce, redirectUri });
 
   const authorizationUrl = new URL('/oidc/authorize', environment.authxIssuer);
   authorizationUrl.searchParams.set('client_id', environment.oidcClientId);
@@ -329,12 +330,12 @@ async function connectAccount(environment: Environment): Promise<AuthResult> {
       interactive: true,
     });
   } catch (error) {
-    await removePendingAuth(environment.apiBaseUrl);
+    await removePendingAuth(environment.origin);
     throw error;
   }
 
   if (!callbackUrl) {
-    await removePendingAuth(environment.apiBaseUrl);
+    await removePendingAuth(environment.origin);
     return { ok: false, error: 'failed' };
   }
 
@@ -349,16 +350,16 @@ async function connectAccount(environment: Environment): Promise<AuthResult> {
     !code
   ) {
     console.error('Extension authorization callback did not match the request');
-    await removePendingAuth(environment.apiBaseUrl);
+    await removePendingAuth(environment.origin);
     return { ok: false, error: 'failed' };
   }
 
   // The service worker may be recycled while the auth window is open, so keep
   // the request in session storage and verify it still matches what we sent.
-  const pending = await readPendingAuth(environment.apiBaseUrl);
+  const pending = await readPendingAuth(environment.origin);
   if (pending.state !== state || pending.nonce !== nonce || pending.verifier !== verifier) {
     console.error('Pending Authx request changed while authorization was in progress');
-    await removePendingAuth(environment.apiBaseUrl);
+    await removePendingAuth(environment.origin);
     return { ok: false, error: 'failed' };
   }
 
@@ -376,7 +377,7 @@ async function exchangeAuthxCode(
   request: { code: string; state: string; nonce: string; verifier: string; redirectUri: string },
 ): Promise<AuthResult> {
   try {
-    const response = await fetch(new URL('/api/extension/authx', environment.apiBaseUrl), {
+    const response = await fetch(new URL('/api/extension/authx', environment.origin), {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -398,7 +399,7 @@ async function exchangeAuthxCode(
     const body: unknown = await response.json();
     if (!isTokenResponse(body)) return { ok: false, error: 'failed' };
 
-    await writeCredentials(environment.apiBaseUrl, {
+    await writeCredentials(environment.origin, {
       token: body.token,
       keyId: body.key_id,
       email: body.user.email,
@@ -410,16 +411,16 @@ async function exchangeAuthxCode(
     console.error('Unable to exchange extension authorization code:', error);
     return { ok: false, error: 'unavailable' };
   } finally {
-    await removePendingAuth(environment.apiBaseUrl).catch(() => undefined);
+    await removePendingAuth(environment.origin).catch(() => undefined);
   }
 }
 
 async function disconnectAccount(environment: Environment): Promise<ActionResult> {
-  const credentials = await readCredentials(environment.apiBaseUrl);
+  const credentials = await readCredentials(environment.origin);
   if (!credentials) return { ok: true };
 
   try {
-    const response = await fetch(new URL('/api/extension/session', environment.apiBaseUrl), {
+    const response = await fetch(new URL('/api/extension/session', environment.origin), {
       method: 'DELETE',
       headers: {
         Accept: 'application/json',
@@ -432,13 +433,13 @@ async function disconnectAccount(environment: Environment): Promise<ActionResult
     });
 
     if (response.status === 204 || response.status === 401) {
-      await clearCredentials(environment.apiBaseUrl);
+      await clearCredentials(environment.origin);
       return { ok: true };
     }
 
     if (!response.ok) return { ok: false, error: 'failed' };
 
-    await clearCredentials(environment.apiBaseUrl);
+    await clearCredentials(environment.origin);
     return { ok: true };
   } catch (error) {
     console.error('Unable to revoke extension credentials:', error);
@@ -469,10 +470,10 @@ async function collectCurrentTab(): Promise<void> {
     }
 
     const environment = await getEnvironment();
-    const credentials = await readCredentials(environment.apiBaseUrl);
+    const credentials = await readCredentials(environment.origin);
 
     if (!credentials || isExpired(credentials)) {
-      if (credentials) await clearCredentials(environment.apiBaseUrl);
+      if (credentials) await clearCredentials(environment.origin);
       await recordResult({ status: 'error', reason: 'signed_out', at: nowIso() });
       await setBadge('!', '#ef4444');
       await openPopupWindow();
@@ -524,14 +525,16 @@ async function collectLink(
   let response: Response;
 
   try {
-    response = await fetch(new URL('/api/json/links/collect', environment.apiBaseUrl), {
+    response = await fetch(new URL('/api/json/links/collect-url', environment.origin), {
       method: 'POST',
       headers: {
         Accept: 'application/vnd.api+json',
         'Content-Type': 'application/vnd.api+json',
         Authorization: `Bearer ${credentials.token}`,
       },
-      body: JSON.stringify({ data: { url, title } }),
+      // title goes into link params: it seeds the shared title on creation only.
+      // No user_link params for the shortcut — personal notes come from the form (phase 2).
+      body: JSON.stringify({ data: { url, link: { title } } }),
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
     });
@@ -541,7 +544,7 @@ async function collectLink(
   }
 
   if (response.status === 401) {
-    await clearCredentials(environment.apiBaseUrl);
+    await clearCredentials(environment.origin);
     return { ok: false, error: 'signed_out' };
   }
 
@@ -681,7 +684,6 @@ function isCollectResponse(value: unknown): value is CollectResponse {
     typeof body.already_collected === 'boolean'
   );
 }
-
 function isPendingAuthRequest(value: unknown): value is PendingAuthRequest {
   if (typeof value !== 'object' || value === null) return false;
 

@@ -11,17 +11,25 @@ defmodule Slink.Links.LinkLocks do
   alias Slink.Repo
 
   @doc """
-  Locks the link row and returns its visibility, or `nil` when it no longer
-  exists.
+  Locks the link row and reports whether `actor_id` may collect it.
+
+  Public links may be collected by anyone; private links only by their
+  submitter. Missing links are treated the same as private links for everyone
+  else, so collect requests never reveal whether a row exists.
   """
-  @spec locked_visibility(String.t()) :: String.t() | nil
-  def locked_visibility(link_id) do
+  @spec collectable?(String.t(), String.t() | nil) :: boolean()
+  def collectable?(link_id, actor_id) do
     case Repo.query!(
-           "SELECT visibility FROM links WHERE id = $1 FOR UPDATE",
-           [Ecto.UUID.dump!(link_id)]
+           """
+           SELECT visibility = 'public' OR submitter_id = $2
+           FROM links
+           WHERE id = $1
+           FOR UPDATE
+           """,
+           [Ecto.UUID.dump!(link_id), actor_id && Ecto.UUID.dump!(actor_id)]
          ) do
-      %{rows: [[visibility]]} -> visibility
-      %{rows: []} -> nil
+      %{rows: [[collectable?]]} -> collectable?
+      %{rows: []} -> false
     end
   end
 

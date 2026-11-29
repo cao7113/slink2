@@ -96,7 +96,8 @@ config :slink,
     Slink.Links,
     Slink.Accounts,
     Slink.Admins.Domain,
-    Slink.Audit
+    Slink.Audit,
+    SlinkWeb.Api
   ]
 
 # Configure the endpoint

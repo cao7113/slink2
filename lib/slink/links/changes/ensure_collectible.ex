@@ -1,10 +1,11 @@
 defmodule Slink.Links.Changes.EnsureCollectible do
   @moduledoc """
-  Only public links may be collected.
+  Only public links, or the submitter's own private link, may be collected.
 
   Private links are invisible to everyone except the submitter, so a collect
-  request against one must not reveal whether the row exists. Missing links and
-  private links therefore fail with the same "not available" error.
+  request from anyone else must not reveal whether the row exists. Missing
+  links and other users' private links therefore fail with the same "not
+  available" error.
 
   The link row is locked before the check, serializing collect against a
   concurrent visibility change.
@@ -15,11 +16,13 @@ defmodule Slink.Links.Changes.EnsureCollectible do
   alias Slink.Links.LinkLocks
 
   @impl true
-  def change(changeset, _opts, _context) do
+  def change(changeset, _opts, context) do
+    actor_id = context.actor && context.actor.id
+
     Ash.Changeset.before_action(changeset, fn changeset ->
       link_id = Ash.Changeset.get_attribute(changeset, :link_id)
 
-      if is_binary(link_id) and LinkLocks.locked_visibility(link_id) == "public" do
+      if is_binary(link_id) and LinkLocks.collectable?(link_id, actor_id) do
         changeset
       else
         Ash.Changeset.add_error(

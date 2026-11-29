@@ -3,7 +3,7 @@
 > 文档类型：需求与数据模型设计
 > 状态：v0.2 草案，基于 2026-11-25 的讨论
 > 上游：`docs/_overview.md`「核心设计 MVP」（人工维护，本文不替代它）
-> 调研：`docs/link-model-research.md`
+> 调研：`docs/links-model-research.md`
 
 ## 1. 定位与范围
 
@@ -53,7 +53,7 @@ MVP 要回答两件事：
 ### 由 D1–D3 推导出的约束
 
 - **设置 private 前必须没有其他引用者**：整条链接不可见意味着其他用户已收藏的条目会消失。因此 `public → private` 仅在引用者只有提交者本人（或没有引用）时允许。
-- **private 链接不允许新增收藏**：其他用户看不到它，自然无法收藏；系统请求必须返回“不存在”。
+- **private 链接不允许他人新增收藏**：其他用户看不到它，自然无法收藏；系统请求必须返回“不存在”。**提交者本人可以收藏自己的 private 链接**（与转 private 时引用者统计排除提交者的语义一致）。
 - **URL 全局唯一包含 private 行**：private 链接占用该 URL；其他用户的提交进入审核队列（D2）。
 - **收藏是登录用户的基本能力**，不需要提交资格。
 - **删除是硬删除**，被删除的 URL 可以被重新提交。
@@ -157,6 +157,7 @@ URL 不需要单独存列：`edit` 的 URL 从 `link_id` 关联得到；
 | `id` | uuid | |
 | `link_id` | uuid | |
 | `user_id` | uuid | |
+| `title` | text，可空 | 收藏者自己的标题覆盖；为空时展示回退到 `links.title` |
 | `personal_note` | text，可空 | 个人备注，纯文本，限制长度（建议 2000） |
 | `favor_at` | utc_datetime | 收藏时间（等于创建时间；保留语义字段） |
 | `inserted_at` / `updated_at` | utc_datetime | |
@@ -167,6 +168,12 @@ URL 不需要单独存列：`edit` 的 URL 从 `link_id` 关联得到；
 UNIQUE (link_id, user_id);
 ```
 
+- **私人标题是可空覆盖，不是快照**：`user_links.title` 为空时展示回退到
+  `links.title`，因此共享标题变化会反映到没有自定义标题的收藏上。
+- 收藏时标题取值：客户端传入 title → 写入 `user_links.title`；未传 → 保持
+  NULL。新建 link 时传入的 title 同时用于初始化 `links.title`。
+- 重复收藏不覆盖已有的 `title` / `personal_note`；修改或清空走
+  `update_personal`（清空 title 即恢复使用共享标题）。
 - 个人私有标签本期不实现，后续可作为独立表或字段加入。
 - 取消收藏是硬删除该行。
 - 链接被硬删除时，`user_links` 一并级联删除（见第 4.1 节权限限制）。
@@ -265,6 +272,7 @@ B 提交 URL（存在 private 链接 A）
 | 浏览 private 链接 | ❌ | ❌ | ❌ | ✅ | ✅ |
 | 创建链接 | ❌ | ❌ | ✅ | ✅ | ✅ |
 | 收藏 public 链接 | ❌ | ✅ | ✅ | ✅ | ✅ |
+| 收藏自己的 private 链接 | ❌ | ❌ | ❌ | ✅ | ❌ |
 | 编辑共享字段 | ❌ | ❌ | ❌ | ✅ | ✅ |
 | 修改 visibility | ❌ | ❌ | ❌ | ✅* | ✅ |
 | 硬删除链接 | ❌ | ❌ | ❌ | ✅* | ✅ |
@@ -283,7 +291,8 @@ B 提交 URL（存在 private 链接 A）
 
 - 公共首页/列表只展示 `public` 链接。
 - 链接详情对非提交者隐藏 private 行，返回 404。
-- 个人收藏页展示自己的 `user_links`，附带链接的标题/desc/公共标签。
+- 个人收藏页展示自己的 `user_links`，标题优先使用 `user_links.title`，
+  为空时回退到 `links.title`；描述/公共标签来自 `links`。
 - 排序 MVP：`inserted_at DESC`；后续再加最近访问、热度。
 - 公共标签页只统计 public 链接。
 - `sites` 页面从 public 链接聚合。
@@ -371,9 +380,11 @@ B 提交 URL（存在 private 链接 A）
 
 ## 11. 参考
 
+- [文档索引](README.md)
 - [项目概览](_overview.md)
-- [链接模型调研](link-model-research.md)
+- [链接模型调研](links-model-research.md)
 - [用户认证](auth.md)
 - [管理员与 AshAdmin](admin.md)
-- [首页与顶部导航](home.md)
+- [网站页面规划](pages.md)
+- [首页与顶部导航（现状）](home.md)
 - 旧项目模型：`_local/slink/lib/slink/links/*`、`_local/slink/lib/slink/user_links.ex`

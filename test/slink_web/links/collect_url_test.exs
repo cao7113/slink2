@@ -9,9 +9,38 @@ defmodule SlinkWeb.Links.CollectUrlTest do
   alias Slink.Links.Link
   alias Slink.Links.UserLink
 
-  @collect_path "/api/json/links/collect"
+  @collect_path "/api/json/links/collect-url"
 
-  describe "POST /api/json/links/collect" do
+  describe "POST /api/json/links/collect-url" do
+    test "accepts structured link and user_link params", %{conn: conn} do
+      user = eligible_user_fixture("collect-structured@example.com")
+      {token, _api_key} = api_key_fixture(user)
+      url = unique_url()
+
+      body =
+        conn
+        |> put_req_header("authorization", "Bearer #{token}")
+        |> put_req_header("content-type", "application/vnd.api+json")
+        |> put_req_header("accept", "application/vnd.api+json")
+        |> post(
+          @collect_path,
+          Jason.encode!(%{
+            "data" => %{
+              "url" => url,
+              "link" => %{"title" => "Structured title", "desc" => "Some desc"},
+              "user_link" => %{"personal_note" => "My note"}
+            }
+          })
+        )
+        |> json_response(201)
+
+      assert body["created"] == true
+      assert body["title"] == "Structured title"
+
+      {:ok, link_id} = Ecto.UUID.cast(body["link_id"])
+      assert {:ok, %UserLink{personal_note: "My note"}} = fetch_user_link(link_id, user.id)
+    end
+
     test "creates and collects a new URL", %{conn: conn} do
       user = eligible_user_fixture("collect-new@example.com")
       {token, _api_key} = api_key_fixture(user)

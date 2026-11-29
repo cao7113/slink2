@@ -5,7 +5,9 @@ defmodule Slink.Links.Tag do
 
   Tags are created as a side effect of editing a link. There is no public
   create action: only the owning link's `set_tags`/`create` flows reach
-  `find_or_create/1`.
+  `find_or_create/1`. Administrators may rename a tag, including changing
+  only its casing (`"ai"` -> `"AI"`), so a shared display name can be
+  standardized.
   """
 
   use Ash.Resource,
@@ -20,6 +22,8 @@ defmodule Slink.Links.Tag do
     table_columns [:name, :inserted_at]
     table_sortable_columns [:name, :inserted_at]
     table_filterable_columns [:name]
+
+    update_actions [:update]
   end
 
   postgres do
@@ -40,6 +44,18 @@ defmodule Slink.Links.Tag do
       upsert_identity :unique_name
       upsert_fields []
     end
+
+    update :update do
+      description "Renames a tag, including a change of casing only. Administrators only."
+      require_atomic? false
+
+      argument :name, :ci_string do
+        allow_nil? false
+        description "New display name; the given casing is preserved."
+      end
+
+      change Slink.Links.Changes.SetTagName
+    end
   end
 
   policies do
@@ -49,6 +65,10 @@ defmodule Slink.Links.Tag do
 
     policy action_type(:read) do
       authorize_if always()
+    end
+
+    policy action(:update) do
+      authorize_if Slink.Admins.Checks.AdminCheck
     end
   end
 

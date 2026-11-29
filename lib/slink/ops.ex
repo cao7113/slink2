@@ -55,6 +55,14 @@ defmodule Slink.Ops do
 
   def revoke_submit_access(_user_ref), do: {:error, :user_not_found}
 
+  ## Links
+
+  def submit_url(actor_ref, url, opts \\ []) do
+    with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(actor_ref) do
+      Slink.Links.Commands.CollectUrl.run(user, url, opts)
+    end
+  end
+
   defp update_submit_access(user_ref, action) do
     with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(user_ref) do
       user

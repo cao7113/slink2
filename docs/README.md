@@ -1,0 +1,71 @@
+# Slink2 文档索引
+
+> 本文件是文档入口。`docs/_overview.md` 由人工维护，Agent 不直接修改；
+> 其余文档按下方分类维护，新增文档请同时更新本索引。
+
+## 阅读顺序
+
+1. [项目概览](_overview.md) —— 定位、MVP 范围、分阶段目标（人工维护）
+2. [网站页面规划](pages.md) —— 首页 / 介绍页的信息架构与重构方案
+3. [核心链接模型](links-model.md) —— links / user_links / tags / sites 设计
+4. [用户认证](auth.md) —— Authx OIDC 接入
+5. [管理员与 AshAdmin](admin.md) —— 管理员授权与后台
+6. [浏览器插件](extension-collector.md) —— WXT 采集插件
+
+## 按主题
+
+### 产品与规划
+
+| 文档 | 状态 | 内容 |
+|---|---|---|
+| [_overview.md](_overview.md) | 人工维护 | 项目定位、核心 MVP、阶段计划 |
+| [pages.md](pages.md) | 已实现（2026-11-26） | 信息架构：`/` 链接首页、`/pages/*` 介绍页、文档重构 |
+
+### 领域模型
+
+| 文档 | 状态 | 内容 |
+|---|---|---|
+| [links-model.md](links-model.md) | v0.2 草案（已实现基础模型） | 链接、收藏、标签、站点、URL 规范化 |
+| [tag-maintenance.md](tag-maintenance.md) | 已实现，含待批准项 | 标签大小写、首次形式保留、Admin 改名与维护规范 |
+| [url-title.md](url-title.md) | 已实现（2026-11-28） | 从 URL 推导默认标题的规则与 Ash 接入方案 |
+| [collect-design.md](collect-design.md) | v1.0（2026-11-29，P0–P2 已实现） | 收藏的分层约定、用例编排、接口契约与多入口映射（合并原 collect-architecture / collect-multi-entry / link-use-cases） |
+| [links-model-research.md](links-model-research.md) | 调研 | 竞品与模型调研记录 |
+
+### 认证与权限
+
+| 文档 | 状态 | 内容 |
+|---|---|---|
+| [auth.md](auth.md) | 已实现 | Authx OIDC 登录链路 |
+| [admin.md](admin.md) | 已实现 | admins 表、审计、AshAdmin |
+
+### 插件
+
+| 文档 | 状态 | 内容 |
+|---|---|---|
+| [extension-collector.md](extension-collector.md) | 基础收藏已实现 | WXT + Svelte 插件方案、接口、测试 |
+
+### 现状记录
+
+| 文档 | 状态 | 内容 |
+|---|---|---|
+| [home.md](home.md) | 现状记录 | `/` 首页（HomeLive）与顶部导航细节 |
+
+## 文档约定
+
+- 每份文档开头标注：文档类型、状态、上游/相关文档。
+- 方案类文档写“目标 + 阶段 + 验收”，实现后把状态改为“已实现”并补充代码位置。
+- 历史决策不删除，用「已废弃 / 被 xxx 取代」标注。
+- 代码位置使用仓库相对路径，跨文档链接使用相对路径。
+
+## 后续待拆分
+
+`extension-collector.md` 已接近 850 行，后续可拆为：
+
+```text
+docs/extension/
+  overview.md      # 目标、架构、环境
+  api.md           # 后端接口与鉴权
+  onboarding.md    # 安装、连接、快捷键、FAQ（与 /pages/extension 共用文案）
+```
+
+拆分时机：插件进入商店发布或新增划词采集功能时。

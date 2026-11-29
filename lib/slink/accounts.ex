@@ -45,4 +45,12 @@ defmodule Slink.Accounts do
   end
 
   def fetch_user_by_ref(_user_ref, _opts), do: {:ok, nil}
+
+  def get_user(user_ref) do
+    fetch_user_by_ref(user_ref)
+    |> case do
+      {:ok, result} -> result
+      _err -> nil
+    end
+  end
 end

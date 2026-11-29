@@ -1,5 +1,12 @@
 # Slink
 
+## 文档
+
+项目文档入口：[docs/README.md](docs/README.md)。页面信息架构见
+[docs/pages.md](docs/pages.md)。
+
+## 本地开发
+
 To start your Phoenix server:
 
 * Run `mix setup` to install and setup dependencies

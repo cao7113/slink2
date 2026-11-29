@@ -1,17 +1,22 @@
 # 首页与顶部导航
 
-> 对应 `docs/_overview.md` 的第 3 阶段，导航模式参考 `_local/eim`。
+> 文档类型：现状记录
+> 状态：`/` 已改为 `SlinkWeb.HomeLive`（见 [网站页面规划](pages.md)）；
+> 原营销 landing 已迁移到 `/pages/landing`。本文保留下方导航表格，
+> 首页实现以 `pages.md` 与 `lib/slink_web/live/home_live.ex` 为准。
 
 ## 首页
 
-`/` 由 `SlinkWeb.PageController.home/2` 渲染
-（`lib/slink_web/controllers/page_html/home.html.heex`）：
+`/` 由 `SlinkWeb.HomeLive` 渲染（`lib/slink_web/live/home_live.ex`）：
 
-- Hero + 登录入口（未登录 `#home-sign-in-link` → `/auth/user/authx`；
-  已登录显示欢迎文案 `#signed-in-welcome`）；
-- 书签库示意卡片；
-- 三项能力介绍（保存 / 整理 / 查找）；
-- 底部行动区。
+- 未登录：公共链接流 + `#home-sign-in-link` + `#home-extension-link`；
+- 已登录：默认公共链接流，`#home-tabs` 可切换到「我的收藏」；
+- 列表使用 stream + 「加载更多」（`#home-load-more`），空状态 `#home-empty`；
+- 收藏 / 取消收藏按钮分别为 `#collect-<link_id>` / `#uncollect-<user_link_id>`。
+
+营销 landing 现在位于 `/pages/landing`
+（`lib/slink_web/controllers/page_html/landing.html.heex`），插件引导页位于
+`/pages/extension`。
 
 ## 顶部导航
 
@@ -21,6 +26,7 @@
 |---|---|---|
 | 品牌 / 首页 | — | 始终 |
 | Home 链接 | — | 始终（小屏隐藏） |
+| Extension 链接 | `#nav-extension-link` → `/pages/extension` | 始终（小屏隐藏） |
 | Dev 菜单 | `#dev-tools` / `#dev-tools-toggle` / `#dev-tools-menu` | `dev_routes` 开启（开发环境） |
 | Admin 菜单 | `#admin-tools` / `#admin-tools-toggle` / `#admin-tools-menu` | 当前用户是管理员 |
 | Admin 仪表盘链接 | `#admin-dashboard-link` → `/admin` | 管理员菜单内 |

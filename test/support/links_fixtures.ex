@@ -39,7 +39,7 @@ defmodule Slink.LinksFixtures do
 
     {:ok, link} =
       Link
-      |> Ash.Changeset.for_create(:create, attrs, actor: actor)
+      |> Ash.Changeset.for_create(:submit, attrs, actor: actor)
       |> Ash.create(domain: Slink.Links, actor: actor, authorize?: true)
 
     link

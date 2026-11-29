@@ -22,8 +22,6 @@ defmodule Slink.Links.Link do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAdmin.Resource, AshJsonApi.Resource]
 
-  require Ash.Query
-
   json_api do
     type "link"
 
@@ -31,8 +29,7 @@ defmodule Slink.Links.Link do
       base "/links"
 
       index :read_public
-      post :create
-      route :post, "/collect", :collect_from_url
+      post :submit
     end
   end
 
@@ -52,7 +49,7 @@ defmodule Slink.Links.Link do
     table_sortable_columns [:title, :visibility, :inserted_at, :updated_at]
     table_filterable_columns [:title, :url, :visibility, :submitter_id]
 
-    create_actions [:create]
+    create_actions [:submit]
     update_actions [:update_shared, :change_visibility, :set_tags]
     destroy_actions [:delete]
   end
@@ -87,8 +84,9 @@ defmodule Slink.Links.Link do
       filter expr(submitter_id == ^actor(:id))
     end
 
-    create :create do
-      description "Creates a link. Requires submission eligibility or administrator access."
+    create :submit do
+      primary? true
+      description "Submits a link. Requires submission eligibility or administrator access."
 
       accept [:url, :title, :desc, :visibility]
 
@@ -97,22 +95,10 @@ defmodule Slink.Links.Link do
       end
 
       change Slink.Links.Changes.PrepareUrl
+      change Slink.Links.Changes.DeriveTitle
       change Slink.Links.Changes.SetSubmitter
       change Slink.Links.Changes.SetLastEditor
       change Slink.Links.Changes.SetTags
-    end
-
-    action :collect_from_url, :map do
-      description "Collects a URL for the current user, creating the link when it does not exist."
-
-      argument :url, :string, allow_nil?: false
-      argument :title, :string, allow_nil?: false, constraints: [max_length: 300]
-
-      transaction? true
-
-      run fn input, context ->
-        collect_url(input.arguments.url, input.arguments.title, context.actor)
-      end
     end
 
     update :update_shared do
@@ -159,12 +145,8 @@ defmodule Slink.Links.Link do
       authorize_if Slink.Admins.Checks.AdminCheck
     end
 
-    policy action(:create) do
+    policy action(:submit) do
       authorize_if Slink.Links.Checks.CanSubmit
-    end
-
-    policy action(:collect_from_url) do
-      authorize_if actor_present()
     end
 
     policy action([:update_shared, :change_visibility, :set_tags]) do
@@ -176,6 +158,21 @@ defmodule Slink.Links.Link do
       authorize_if expr(submitter_id == ^actor(:id))
       authorize_if Slink.Admins.Checks.AdminCheck
     end
+  end
+
+  # Latest first by default for every read action, so the admin table, JSON API
+  # indexes, and LiveView lists agree without each caller repeating a sort.
+  #
+  # `default_sort` only applies when the caller has not set a sort, so callers
+  # can still order by `title`, `inserted_at`, etc. `id` is the tiebreaker to
+  # keep pagination stable when several rows share the same `updated_at`.
+  #
+  # If one read action needs a different default (or no default), move this
+  # preparation to the actions that do want it and use an explicit `sort` in
+  # that action instead. There is no index on `(updated_at, id)` yet; add one
+  # if listing large link tables becomes hot.
+  preparations do
+    prepare build(default_sort: [updated_at: :desc, id: :desc])
   end
 
   attributes do
@@ -247,99 +244,5 @@ defmodule Slink.Links.Link do
 
   identities do
     identity :unique_url_key, [:url_key]
-  end
-
-  defp collect_url(url, title, %{id: actor_id} = actor) when is_binary(actor_id) do
-    with {:ok, normalized} <- normalize_url(url),
-         {:ok, link, created?} <- find_or_create_link(normalized, title, actor),
-         {:ok, already_collected?} <- collect_link(link, actor) do
-      {:ok,
-       %{
-         "link_id" => link.id,
-         "url" => link.url,
-         "title" => link.title,
-         "created" => created?,
-         "already_collected" => already_collected?
-       }}
-    end
-  end
-
-  defp collect_url(_url, _title, _actor) do
-    {:error, Ash.Error.Forbidden.exception([])}
-  end
-
-  defp normalize_url(url) do
-    case Slink.Links.UrlNormalizer.normalize(url) do
-      {:ok, normalized} ->
-        {:ok, normalized}
-
-      {:error, reason} ->
-        {:error,
-         Ash.Error.Changes.InvalidAttribute.exception(
-           field: :url,
-           message: invalid_url_message(reason)
-         )}
-    end
-  end
-
-  defp invalid_url_message(:unsupported_scheme), do: "must use http or https"
-  defp invalid_url_message(:missing_host), do: "must include a host"
-  defp invalid_url_message(:whitespace), do: "must not contain whitespace"
-  defp invalid_url_message(_reason), do: "is not a valid URL"
-
-  defp find_or_create_link(%{key: key, url: url}, title, actor) do
-    case lookup_link(key) do
-      {:ok, nil} ->
-        case create_link(url, title, actor) do
-          {:ok, link} ->
-            {:ok, link, true}
-
-          {:error, error} ->
-            # A concurrent request may have created the same URL between the
-            # lookup and the insert; reuse that row instead of surfacing a
-            # unique constraint error.
-            case lookup_link(key) do
-              {:ok, nil} -> {:error, error}
-              {:ok, link} -> {:ok, link, false}
-              {:error, lookup_error} -> {:error, lookup_error}
-            end
-        end
-
-      {:ok, link} ->
-        {:ok, link, false}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  defp lookup_link(key) do
-    __MODULE__
-    |> Ash.Query.filter(url_key == ^key)
-    |> Ash.read_one(domain: Slink.Links, authorize?: false)
-  end
-
-  defp create_link(url, title, actor) do
-    __MODULE__
-    |> Ash.Changeset.for_create(:create, %{url: url, title: title}, actor: actor)
-    |> Ash.create(domain: Slink.Links, actor: actor)
-  end
-
-  defp collect_link(%{id: link_id}, actor) do
-    already_collected? =
-      Slink.Links.UserLink
-      |> Ash.Query.filter(link_id == ^link_id and user_id == ^actor.id)
-      |> Ash.read_one(domain: Slink.Links, authorize?: false)
-      |> case do
-        {:ok, %Slink.Links.UserLink{}} -> true
-        _ -> false
-      end
-
-    case Slink.Links.UserLink
-         |> Ash.Changeset.for_create(:collect, %{link_id: link_id}, actor: actor)
-         |> Ash.create(domain: Slink.Links, actor: actor) do
-      {:ok, _user_link} -> {:ok, already_collected?}
-      {:error, error} -> {:error, error}
-    end
   end
 end

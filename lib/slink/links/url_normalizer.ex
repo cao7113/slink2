@@ -10,7 +10,7 @@ defmodule Slink.Links.UrlNormalizer do
     * a leading `www.` is removed from public hosts
     * userinfo (`user:pass@`) and fragments (`#...`) are dropped
     * default ports (`:80` for http, `:443` for https) are dropped
-    * path trailing slashes are dropped
+    * path trailing slashes are dropped from the key and from the stored URL
     * tracking query parameters are removed and the remaining parameters are
       sorted
     * percent-encoded unreserved characters are decoded and all other percent
@@ -38,7 +38,7 @@ defmodule Slink.Links.UrlNormalizer do
   """
   @spec normalize(String.t()) :: {:ok, normalized()} | {:error, atom()}
   def normalize(url) when is_binary(url) do
-    url = String.trim(url)
+    url = url |> String.trim() |> strip_trailing_slash()
 
     cond do
       url == "" ->
@@ -55,6 +55,49 @@ defmodule Slink.Links.UrlNormalizer do
   end
 
   def normalize(_url), do: {:error, :invalid}
+
+  @doc """
+  Normalizes `url` like `normalize/1`, but converts a failure into an
+  `Ash.Error.Changes.InvalidAttribute` on the `:url` field, ready to be
+  returned from an action or added to a changeset.
+  """
+  @spec normalize_for_changeset(String.t()) :: {:ok, normalized()} | {:error, Exception.t()}
+  def normalize_for_changeset(url) do
+    case normalize(url) do
+      {:ok, normalized} ->
+        {:ok, normalized}
+
+      {:error, reason} ->
+        {:error,
+         Ash.Error.Changes.InvalidAttribute.exception(
+           field: :url,
+           value: url,
+           message: error_message(reason)
+         )}
+    end
+  end
+
+  @doc """
+  Returns the user-facing message for an error reason returned by `normalize/1`.
+  """
+  @spec error_message(atom()) :: String.t()
+  def error_message(:empty), do: "is required"
+  def error_message(:whitespace), do: "must not contain whitespace"
+  def error_message(:unsupported_scheme), do: "must use http or https"
+  def error_message(:missing_host), do: "must include a host"
+  def error_message(:invalid_query), do: "contains an invalid query string"
+  def error_message(_reason), do: "is not a valid URL"
+
+  # A trailing slash never changes which resource a URL points at, so it is
+  # dropped from the stored URL as well as from the key. Queries and fragments
+  # are left alone so a value that happens to end in `/` (for example
+  # `?next=/`) is never rewritten.
+  defp strip_trailing_slash(url) do
+    case URI.parse(url) do
+      %URI{query: nil, fragment: nil} -> String.replace(url, ~r{/+\z}, "")
+      _other -> url
+    end
+  end
 
   defp normalize_uri(%URI{scheme: scheme} = uri, original) when is_binary(scheme) do
     case String.downcase(scheme) do

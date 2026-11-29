@@ -53,7 +53,14 @@ defmodule SlinkWeb.Router do
   scope "/", SlinkWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
+    ash_authentication_live_session :home_routes,
+      on_mount: [{SlinkWeb.Auth.LiveUserAuth, :live_user_optional}] do
+      live "/", HomeLive, :index
+    end
+
+    get "/pages", PageController, :pages
+    get "/pages/landing", PageController, :landing
+    get "/pages/extension", PageController, :extension
 
     get "/auth/sign-in-with-return", AuthController, :sign_in_with_return
 
@@ -82,6 +89,16 @@ defmodule SlinkWeb.Router do
     delete "/extension/session", ExtensionAuthController, :revoke
   end
 
+  scope "/api/json" do
+    pipe_through [:api]
+
+    forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
+      path: "/api/json/open_api",
+      default_model_expand_depth: 4
+
+    forward "/", SlinkWeb.AshJsonApiRouter
+  end
+
   # Enable LiveDashboard in development
   if Application.compile_env(:slink, :dev_routes) do
     # If you want to use the LiveDashboard in production, you should put
@@ -96,16 +113,6 @@ defmodule SlinkWeb.Router do
 
       live_dashboard "/dashboard", metrics: SlinkWeb.Telemetry
     end
-  end
-
-  scope "/api/json" do
-    pipe_through [:api]
-
-    forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
-      path: "/api/json/open_api",
-      default_model_expand_depth: 4
-
-    forward "/", SlinkWeb.AshJsonApiRouter
   end
 
   scope "/" do

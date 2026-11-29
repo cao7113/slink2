@@ -15,6 +15,8 @@ defmodule Slink.Links.UserLink do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAdmin.Resource]
 
+  require Ash.Query
+
   admin do
     table_columns [:user_id, :link_id, :personal_note, :favor_at, :inserted_at]
     table_sortable_columns [:favor_at, :inserted_at, :updated_at]
@@ -41,7 +43,7 @@ defmodule Slink.Links.UserLink do
     create :collect do
       description "Collects a public link. Idempotent for the same user and link."
 
-      accept [:link_id]
+      accept [:link_id, :personal_note, :title]
 
       upsert? true
       upsert_identity :unique_link_user
@@ -52,10 +54,10 @@ defmodule Slink.Links.UserLink do
     end
 
     update :update_personal do
-      description "Updates the owner's private note."
+      description "Updates the owner's private title and note."
       require_atomic? false
 
-      accept [:personal_note]
+      accept [:personal_note, :title]
     end
 
     destroy :uncollect do
@@ -81,6 +83,13 @@ defmodule Slink.Links.UserLink do
 
   attributes do
     uuid_primary_key :id
+
+    attribute :title, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 300
+      description "The collector's private title override; falls back to the link title."
+    end
 
     attribute :personal_note, :string do
       allow_nil? true
@@ -113,5 +122,68 @@ defmodule Slink.Links.UserLink do
 
   identities do
     identity :unique_link_user, [:link_id, :user_id]
+  end
+
+  @collect_opts [:title, :personal_note]
+
+  @doc """
+  Collects an existing link for `actor`.
+
+  The operation is idempotent: collecting an already-collected link returns the
+  existing row and keeps its title and note. `:title` and `:personal_note` are
+  therefore only stored when the collection row is first created.
+
+  `:title` is the collector's private override; it can be `nil`, in which case
+  presentation falls back to the link's shared title.
+  """
+  @spec collect(Slink.Accounts.User.t(), Ecto.UUID.t(), keyword()) ::
+          {:ok, t()} | {:error, term()}
+  def collect(actor, link_id, opts \\ []) do
+    params =
+      opts
+      |> validate_collect_opts!()
+      |> Map.new()
+      |> Map.put(:link_id, link_id)
+
+    __MODULE__
+    |> Ash.Changeset.for_create(:collect, params, actor: actor)
+    |> Ash.create(domain: Slink.Links, actor: actor)
+  end
+
+  @doc """
+  Returns `{:ok, user_link}` when `actor` has collected `link_id`, `{:ok, nil}`
+  otherwise.
+  """
+  @spec fetch(Slink.Accounts.User.t(), Ecto.UUID.t()) :: {:ok, t() | nil} | {:error, term()}
+  def fetch(actor, link_id) do
+    __MODULE__
+    |> Ash.Query.filter(link_id == ^link_id and user_id == ^actor.id)
+    |> Ash.read_one(domain: Slink.Links, authorize?: false)
+  end
+
+  @doc """
+  Returns whether `actor` has already collected `link_id`.
+
+  This is a UI hint, not a concurrency guarantee: the check runs before the
+  collect action takes its link row lock, so two simultaneous requests may both
+  report `false` while only one row is inserted.
+  """
+  @spec collected?(Slink.Accounts.User.t(), Ecto.UUID.t()) :: boolean()
+  def collected?(actor, link_id) do
+    case fetch(actor, link_id) do
+      {:ok, %__MODULE__{}} -> true
+      _ -> false
+    end
+  end
+
+  defp validate_collect_opts!(opts) do
+    unless Keyword.keyword?(opts) do
+      raise ArgumentError, "expected a keyword list of options, got: #{inspect(opts)}"
+    end
+
+    case Keyword.keys(opts) -- @collect_opts do
+      [] -> opts
+      unknown -> raise ArgumentError, "unknown collect options: #{inspect(unknown)}"
+    end
   end
 end

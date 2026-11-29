@@ -4,7 +4,7 @@
 > 状态：v0.2，2026-11-25 初稿，同日根据评审意见更新
 > 变更：v0.2 确认端口 4004、base URL 只做下拉、幂等收藏、API key 固定 7 天、Chrome 优先；标签归属延后
 > 上游：`docs/_overview.md`「Chrome extension」（人工维护，本文不替代它）
-> 关联：`docs/auth.md`、`docs/links-model.md`、`_local/eim/docs/OIDC客户端迁移方案.md`
+> 关联：`docs/auth.md`、`docs/links-model.md`、`docs/pages.md`（用户侧插件引导页）、`_local/eim/docs/OIDC客户端迁移方案.md`
 
 本文只覆盖浏览器插件及其所需的后端增量，不改变已有的 Web 登录、链接模型和
 管理后台设计。
@@ -60,18 +60,19 @@
 | E10 | 标签（公共/私有归属）待定，本期不做标签输入 |
 | E11 | API key 有效期固定 7 天，以 controller 模块属性表达，不做环境变量配置 |
 | E12 | 本期只验收 Chrome（unpacked：开发 + 本地生产）；Firefox 与商店版放后续 |
+| E13 | 正式环境为 `https://slink2.fly.dev`；环境结构与 eim 插件对齐（production / development 分层） |
 
 ---
 
 ## 3. 环境与端口
 
-| 应用 | 本地开发 | 本地生产 |
-|---|---|---|
-| Slink2 API | `http://localhost:4004` | `https://slink2.s` |
-| Authx issuer | `http://localhost:4000` | `https://authx.s` |
+| 应用 | 本地开发 | 本地生产 | 正式环境 |
+|---|---|---|---|
+| Slink2 API | `http://localhost:4004` | `https://slink2.s` | `https://slink2.fly.dev` |
+| Authx issuer | `http://localhost:4000` | `https://authx.s` | 未配置 |
 
 参考 `config/runtime.exs` 与 `_local/authx/config/dev.exs`。插件不通过固定
-issuer 推断 API 地址，而是每个环境同时声明 `apiBaseUrl` 与 `authxIssuer`。
+issuer 推断 API 地址，而是每个环境同时声明 `origin` 与 `authxIssuer`。
 
 `https://slink2.s` 使用本地证书。开发机需要信任该证书（如 mkcert 安装的
 本地 CA），否则扩展的 fetch 会因证书错误失败。
@@ -95,7 +96,7 @@ Authx
   ▼
 扩展 background
   │ 4. 校验回调 origin / path / state
-  │ 5. POST {apiBaseUrl}/api/extension/authx
+  │ 5. POST {origin}/api/extension/authx
   │      {code, state, nonce, code_verifier, redirect_uri}
   ▼
 Slink2
@@ -114,7 +115,7 @@ commands.onCommand("collect-link")
   │ 校验收藏开关 / 登录状态 / 当前 tab 是 http(s)
   │ 读取 tab.title / tab.url
   ▼
-POST {apiBaseUrl}/api/json/links/collect
+POST {origin}/api/json/links/collect-url
   Authorization: Bearer slink_…
   │
   ├─ 201       → badge ✓（created / already_collected）
@@ -284,7 +285,7 @@ end
 
 3. `ash_json_api_router.ex` 改为 `domains: [Slink.Links]`。
 
-创建接口示例（插件实际使用 5.6 的 `/links/collect`；`/links` 保留给
+创建接口示例（插件实际使用 5.6 的 `/links/collect-url`；`/links` 保留给
 Web/API 的显式创建场景）：
 
 ```http
@@ -330,7 +331,7 @@ Authorization: Bearer slink_…
 接口（通用 action 的请求体直接放在 `data` 下，不使用 `data.attributes`）：
 
 ```http
-POST /api/json/links/collect
+POST /api/json/links/collect-url
 Accept: application/vnd.api+json
 Content-Type: application/vnd.api+json
 Authorization: Bearer slink_…
@@ -351,51 +352,61 @@ Authorization: Bearer slink_…
   "url": "https://example.com/a",
   "title": "Example",
   "created": true,
-  "already_collected": false
+  "already_collected": false,
+  "user_link": {
+    "id": "…",
+    "title": "Example",
+    "personal_note": null,
+    "favor_at": "2026-11-28T03:22:56Z"
+  }
 }
 ```
 
 - `created`：本次是否创建了 Link
 - `already_collected`：本次调用前是否已有 `UserLink`
+- 顶层 `title` 是共享标题（`links.title`）；`user_link.title` 是可空的收藏者
+  私人标题覆盖（见[收藏功能设计](collect-design.md)第 7 节）；为 `null` 时
+  客户端回退使用顶层 `title`
+- `already_collected: true` 时 `user_link` 是**已存在的旧行**，本次传入的
+  title/note 不会覆盖
+- `user_link` 为增量字段，当前插件只读取 `link_id/created/already_collected`
 - 即使已存在 / 已收藏也返回 2xx，保证重试安全
 - 通用 action 路由不渲染 `meta`，因此直接返回扁平 map，而不是标准
   JSON:API envelope
 
-资源侧设计：
+资源侧设计（2026-11-28 起按分层重构，详见
+[收藏功能设计](collect-design.md)）：
 
 ```elixir
-# Slink.Links.Link
+# SlinkWeb.Api.LinksCommands —— 传输层命令资源
 json_api do
-  type "link"
-
   routes do
     base "/links"
-    index :read_public
-    post :create
-    route :post, "/collect", :collect_from_url
+    route :post, "/collect", :collect
   end
 end
 
-action :collect_from_url, :map do
+action :collect, :map do
   argument :url, :string, allow_nil?: false
-  argument :title, :string, allow_nil?: false, constraints: [max_length: 300]
-  # 二期可扩展 tag_names / visibility，不改变接口路径
+  argument :title, :string, allow_nil?: true, constraints: [max_length: 300]
+  argument :desc, :string, allow_nil?: true, constraints: [max_length: 5000]
+  argument :tag_names, {:array, :string}, allow_nil?: true
+  argument :personal_note, :string, allow_nil?: true, constraints: [max_length: 2000]
 
-  transaction? true
-
-  # 1. UrlNormalizer.normalize(url) 得到 url_key
-  # 2. 按 url_key 查询（authorize?: false，只用于判重）
-  # 3. 不存在：Ash.create(Link, :create, actor: actor)，触发 CanSubmit
-  # 4. UserLink.collect（幂等 upsert）
-  # 5. 返回 {link_id, url, title, created, already_collected}
+  run fn input, context ->
+    {url, opts} = Map.pop(input.arguments, :url)
+    Slink.Links.collect_url(context.actor, url, Map.to_list(opts))
+  end
 end
 ```
 
 实现注意：
 
-- 增加策略：`action(:collect_from_url) → authorize_if actor_present()`。
-- 创建 Link 与写入 `UserLink` 在同一 `transaction? true` 的 action 内完成；
-  `UserLink` 写入失败会整体回滚。
+- 命令资源只声明 DTO 与 `actor_present()` policy；`Slink.Links` 资源不再有
+  collect action/route。
+- 用例编排、选项校验、字段分流都在 `Slink.Links.collect/3`。
+- 创建 Link 与写入 `UserLink` 在 `Slink.Repo.transaction` 内完成；`UserLink`
+  写入失败会整体回滚，不留下孤儿 link。
 - 判重查询用 `authorize?: false`，只用于决定「创建还是复用」，不返回私有
   link 的任何字段。
 - private 冲突复用现有的 `EnsureCollectible`（`link_id: "is not available"`），
@@ -405,7 +416,8 @@ end
 - `Ash.Changeset.for_create(..., actor: actor)` 与 `Ash.create(..., actor: actor)`
   都要传 actor；只传给 `Ash.create` 时 `SetSubmitter` / `SetLastEditor`
   在 change 里拿不到 actor，会报 `submitter` / `last_editor` required。
-- `title` 在「链接已存在」时忽略；创建时仍由服务端做必填与长度校验。
+- `title` 在「链接已存在」时忽略；创建时为空则由
+  `Slink.Links.UrlTitle` 从 URL 推导。
 
 ### 5.7 错误到 UI 的映射
 
@@ -468,15 +480,16 @@ export default defineConfig({
   modules: ['@wxt-dev/module-svelte'],
   manifest: {
     permissions: ['storage', 'identity', 'tabs'],
-    host_permissions: [
-      'http://localhost:4004/*',
-      'http://localhost:4000/*',
-      'https://slink2.s/*',
-      'https://authx.s/*',
-    ],
+    // 由当前 mode 的环境列表（origin + authxIssuer）自动生成：
+    //   development → localhost:4004 / localhost:4000 / slink2.fly.dev / slink2.s
+    //   production  → slink2.fly.dev / slink2.s / authx.s
+    host_permissions: [...],
     commands: {
       'collect-link': {
-        suggested_key: { default: 'Alt+Shift+S' },
+        suggested_key: {
+          default: 'Alt+Shift+S',
+          mac: 'Command+Shift+E',
+        },
         description: '收藏当前网页',
       },
     },
@@ -510,36 +523,47 @@ export default defineConfig({
 export type Environment = {
   id: string
   label: string
-  apiBaseUrl: string
-  authxIssuer: string
+  origin: string
+  authxIssuer: string | null
   oidcClientId: string | null
 }
+
+export const productionEnvironments: Environment[] = [
+  {
+    id: 'production',
+    label: '正式环境',
+    origin: 'https://slink2.fly.dev',
+    authxIssuer: null,
+    oidcClientId: null,
+  },
+  {
+    id: 'local-production',
+    label: '本地生产',
+    origin: 'https://slink2.s',
+    authxIssuer: 'https://authx.s',
+    oidcClientId: '<WXT_LOCAL_PRODUCTION_OIDC_CLIENT_ID>',
+  },
+]
 
 export const developmentEnvironments: Environment[] = [
   {
     id: 'development',
     label: '本地开发',
-    apiBaseUrl: 'http://localhost:4004',
+    origin: 'http://localhost:4004',
     authxIssuer: 'http://localhost:4000',
     oidcClientId: '00000000-0000-7000-8000-000000000006',
   },
-  {
-    id: 'local-production',
-    label: '本地生产',
-    apiBaseUrl: 'https://slink2.s',
-    authxIssuer: 'https://authx.s',
-    oidcClientId: '<local-production client id>',
-  },
+  ...productionEnvironments,
 ]
 ```
 
 - 选择保存在 `storage.local`（键 `serviceEnvironment`），无需重新构建。
-- 凭据按 `apiBaseUrl` 分环境保存（`credentials:<apiBaseUrl>`），切换环境后
+- 凭据按 `origin` 分环境保存（`credentials:<origin>`），切换环境后
   各自独立登录。
 - 已确认只提供预设下拉，不做自由输入：自由输入需要
   `optional_host_permissions` + `permissions.request()`，并且每个新 origin
   都要在 Authx 登记回调。
-- 连接检测：`GET {apiBaseUrl}/api/json/open_api`，2xx 即 connected。
+- 连接检测：`GET {origin}/api/json/open_api`，2xx 即 connected。
 
 ### 6.4 登录实现要点
 
@@ -563,11 +587,13 @@ onCommand('collect-link')
   ├─ tab 不是 http/https            → badge "!"，结束
   ├─ tab.url 长度 > 2048            → badge "!"，结束
   ├─ collectFormEnabled == true     → 打开 collect 窗口（二期）
-  └─ POST /api/json/links/collect
+  └─ POST /api/json/links/collect-url
 ```
 
 细节：
 
+- URL 规范化（去末尾 `/`、去 utm 等）由服务端 `Slink.Links.UrlNormalizer`
+  统一负责，插件直接提交 `tab.url`。
 - `title` 为空时回退到 `new URL(tab.url).hostname`，截断到 300 字符。
 - 拒绝 `chrome://`、`chrome-extension://`、`file://`、`about:` 等非 http(s)
   页面。
@@ -624,7 +650,7 @@ popup 不持有 token：账号状态由 background 通过消息返回
 
 | 数据 | 位置 | 说明 |
 |---|---|---|
-| API key / key_id / email / expires_at | `storage.local`，键 `credentials:<apiBaseUrl>` | `setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'})`；Firefox 不支持时 catch 忽略 |
+| API key / key_id / email / expires_at | `storage.local`，键 `credentials:<origin>` | `setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'})`；Firefox 不支持时 catch 忽略 |
 | pending OIDC 参数 | `storage.session` | MV3 SW 回收后仍可校验 |
 | `serviceEnvironment`、开关 | `storage.local` | 非敏感 |
 | 最近一次错误 | 内存或 `storage.session` | popup 读取 |
@@ -716,7 +742,7 @@ curl -X POST http://localhost:4004/api/extension/authx \
   -d '{"code":"…","state":"…","nonce":"…","code_verifier":"…","redirect_uri":"https://<ext-id>.chromiumapp.org/"}'
 
 # 3. 用返回的 token 收藏（不存在则创建），响应含 created / already_collected
-curl -X POST http://localhost:4004/api/json/links/collect \
+curl -X POST http://localhost:4004/api/json/links/collect-url \
   -H 'Authorization: Bearer slink_…' \
   -H 'Content-Type: application/vnd.api+json' \
   -H 'Accept: application/vnd.api+json' \

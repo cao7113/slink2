@@ -15,7 +15,7 @@ defmodule Slink.Links.LinkTest do
       assert {:error, %Ash.Error.Forbidden{}} =
                Link
                |> Ash.Changeset.for_create(
-                 :create,
+                 :submit,
                  %{url: Fixtures.unique_url(), title: "Not allowed"},
                  actor: user
                )
@@ -23,7 +23,7 @@ defmodule Slink.Links.LinkTest do
 
       assert {:error, %Ash.Error.Forbidden{}} =
                Link
-               |> Ash.Changeset.for_create(:create, %{
+               |> Ash.Changeset.for_create(:submit, %{
                  url: Fixtures.unique_url(),
                  title: "Anonymous"
                })
@@ -73,7 +73,7 @@ defmodule Slink.Links.LinkTest do
       assert {:error, %Ash.Error.Invalid{}} =
                Link
                |> Ash.Changeset.for_create(
-                 :create,
+                 :submit,
                  %{url: "https://example.com/article/", title: "Duplicate"},
                  actor: user
                )
@@ -85,6 +85,42 @@ defmodule Slink.Links.LinkTest do
         |> Enum.map(& &1.id)
 
       assert ids == [link.id]
+    end
+
+    test "derives a title when none is given" do
+      user = Fixtures.eligible_user_fixture("derive-title@example.com")
+
+      link =
+        Fixtures.link_fixture(user, %{
+          url: "https://example.com/guides/getting-started",
+          title: nil
+        })
+
+      assert link.title == "Guides getting started"
+    end
+
+    test "derives a title when the given title is blank" do
+      user = Fixtures.eligible_user_fixture("blank-title@example.com")
+
+      link =
+        Fixtures.link_fixture(user, %{
+          url: "https://example.com/guides/getting-started",
+          title: "   "
+        })
+
+      assert link.title == "Guides getting started"
+    end
+
+    test "keeps a user-provided title" do
+      user = Fixtures.eligible_user_fixture("own-title@example.com")
+
+      link =
+        Fixtures.link_fixture(user, %{
+          url: "https://example.com/guides/getting-started",
+          title: "My own title"
+        })
+
+      assert link.title == "My own title"
     end
   end
 
@@ -234,6 +270,44 @@ defmodule Slink.Links.LinkTest do
 
       assert Enum.any?(link.tags, &(&1.id == shared_tag_id))
     end
+  end
+
+  describe "read ordering" do
+    test "read actions default to most recently updated first" do
+      alice = Fixtures.eligible_user_fixture("alice-order@example.com")
+
+      first = Fixtures.link_fixture(alice, %{url: "https://example.com/order/1"})
+      second = Fixtures.link_fixture(alice, %{url: "https://example.com/order/2"})
+      third = Fixtures.link_fixture(alice, %{url: "https://example.com/order/3"})
+
+      expected = [third.id, second.id, first.id]
+
+      assert read_ids(:read, nil) == expected
+      assert read_ids(:read_public, alice) == expected
+      assert read_ids(:read_owned, alice) == expected
+    end
+
+    test "an explicit caller sort overrides the default" do
+      alice = Fixtures.eligible_user_fixture("alice-order-override@example.com")
+
+      first = Fixtures.link_fixture(alice, %{url: "https://example.com/order/1"})
+      second = Fixtures.link_fixture(alice, %{url: "https://example.com/order/2"})
+      third = Fixtures.link_fixture(alice, %{url: "https://example.com/order/3"})
+
+      ids =
+        Link
+        |> Ash.Query.sort(inserted_at: :asc, id: :asc)
+        |> Ash.read!(domain: Slink.Links, authorize?: false)
+        |> Enum.map(& &1.id)
+
+      assert ids == [first.id, second.id, third.id]
+    end
+  end
+
+  defp read_ids(action, actor) do
+    Link
+    |> Ash.read!(domain: Slink.Links, action: action, actor: actor, authorize?: false)
+    |> Enum.map(& &1.id)
   end
 
   defp read_link(link, actor) do

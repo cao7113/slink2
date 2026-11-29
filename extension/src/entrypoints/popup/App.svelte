@@ -315,7 +315,7 @@
     >
       {#if !environment}<option value="">正在读取环境…</option>{/if}
       {#each environmentOptions as option (option.id)}
-        <option value={option.id}>{option.label} · {option.apiBaseUrl}</option>
+        <option value={option.id}>{option.label} · {option.origin}</option>
       {/each}
     </select>
 

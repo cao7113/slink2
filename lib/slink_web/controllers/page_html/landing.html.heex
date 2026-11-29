@@ -22,7 +22,7 @@
           <%= if @current_user do %>
             <a
               id="signed-in-welcome"
-              href="#your-links"
+              href="/"
               class="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-slate-950/10 transition hover:-translate-y-0.5 hover:bg-indigo-700"
             >
               Welcome back, {@current_user.email}
@@ -30,7 +30,7 @@
             </a>
           <% else %>
             <a
-              id="home-sign-in-link"
+              id="landing-sign-in-link"
               href="/auth/user/authx"
               class="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-slate-950/10 transition hover:-translate-y-0.5 hover:bg-indigo-700"
             >
@@ -38,8 +38,15 @@
             </a>
           <% end %>
           <a
+            id="landing-extension-link"
+            href="/pages/extension"
+            class="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white/70 px-5 py-3.5 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-white"
+          >
+            Get the extension <.icon name="hero-puzzle-piece" class="size-4" />
+          </a>
+          <a
             href="#how-it-works"
-            class="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white/70 px-5 py-3.5 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-white"
+            class="inline-flex items-center justify-center px-2 py-3.5 text-sm font-semibold text-slate-600 transition hover:text-slate-950"
           >
             See how it works
           </a>
@@ -176,10 +183,11 @@
       </div>
       <%= if @current_user do %>
         <a
-          href="#your-links"
+          id="landing-home-link"
+          href="/"
           class="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-300 px-5 py-3.5 text-sm font-semibold text-slate-950 transition hover:-translate-y-0.5 hover:bg-indigo-200"
         >
-          Go to your library <.icon name="hero-arrow-right" class="size-4" />
+          Open Slink <.icon name="hero-arrow-right" class="size-4" />
         </a>
       <% else %>
         <a

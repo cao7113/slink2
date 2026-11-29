@@ -37,6 +37,22 @@ defmodule Slink.Links.UrlNormalizerTest do
     assert without_slash.key == with_slash.key
   end
 
+  test "stores the url without a trailing slash" do
+    assert {:ok, %{url: "https://example.com", key: "https://example.com"}} =
+             UrlNormalizer.normalize("https://example.com/")
+
+    assert {:ok, %{url: "https://example.com/articles/1", key: "https://example.com/articles/1"}} =
+             UrlNormalizer.normalize("https://example.com/articles/1/")
+  end
+
+  test "keeps trailing slashes inside queries and fragments" do
+    assert {:ok, %{url: "https://example.com?next=/"}} =
+             UrlNormalizer.normalize("https://example.com?next=/")
+
+    assert {:ok, %{url: "https://example.com/#top/"}} =
+             UrlNormalizer.normalize("https://example.com/#top/")
+  end
+
   test "merges www hosts but keeps single-label www hosts intact" do
     assert {:ok, %{key: "https://example.com/a", host: "example.com"}} =
              UrlNormalizer.normalize("https://www.example.com/a")

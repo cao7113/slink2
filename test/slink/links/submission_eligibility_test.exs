@@ -42,7 +42,7 @@ defmodule Slink.Links.SubmissionEligibilityTest do
     assert {:error, %Ash.Error.Forbidden{}} =
              Link
              |> Ash.Changeset.for_create(
-               :create,
+               :submit,
                %{url: Fixtures.unique_url(), title: "After revoke"},
                actor: user
              )

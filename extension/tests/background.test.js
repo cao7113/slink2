@@ -84,7 +84,7 @@ beforeAll(async () => {
     },
     commands: {
       onCommand: { addListener: (handler) => (commandListener = handler) },
-      getAll: async () => [{ name: 'collect-link', shortcut: 'Alt+Shift+S' }],
+      getAll: async () => [{ name: 'collect-link', shortcut: 'Command+Shift+E' }],
     },
     action: {
       setBadgeText: async ({ text }) => (badge.text = text),
@@ -278,7 +278,7 @@ describe('account authorization', () => {
 
 describe('shortcut collection', () => {
   test('returns the configured shortcut', async () => {
-    expect(await send({ type: 'get-collect-shortcut' })).toEqual({ shortcut: 'Alt+Shift+S' });
+    expect(await send({ type: 'get-collect-shortcut' })).toEqual({ shortcut: 'Command+Shift+E' });
   });
 
   test('collects the current page and reports success', async () => {
