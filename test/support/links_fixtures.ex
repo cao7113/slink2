@@ -11,9 +11,10 @@ defmodule Slink.LinksFixtures do
   def user_fixture(email), do: Slink.AccountsFixtures.user_fixture(email)
 
   def eligible_user_fixture(email) do
-    _user = Slink.AccountsFixtures.user_fixture(email)
-
-    {:ok, user} = Slink.Ops.grant_submit_access(email)
+    # Return the freshly registered user: its auth metadata still carries the
+    # session token, while `CanSubmit` re-reads `allow_submit_at` from the DB.
+    user = Slink.AccountsFixtures.user_fixture(email)
+    {:ok, _granted} = Slink.Ops.grant_submit_access(email)
     user
   end
 
@@ -45,13 +46,38 @@ defmodule Slink.LinksFixtures do
     link
   end
 
-  def collect_fixture(user, link) do
+  def tagged_link_fixture(actor, tag_names, attrs \\ %{}) do
+    link = link_fixture(actor, attrs)
+    {:ok, link} = Slink.Links.update_link(actor, link, %{tag_names: tag_names})
+    link
+  end
+
+  def link_on_host_fixture(actor, host, attrs \\ %{}) do
+    url = "https://#{host}/links/#{System.unique_integer([:positive])}"
+    link_fixture(actor, Map.put(attrs, :url, url))
+  end
+
+  def collect_fixture(user, link, attrs \\ %{}) do
+    {collected_at, attrs} =
+      attrs
+      |> Map.take([:title, :personal_note, :collected_at])
+      |> Map.pop(:collected_at)
+
     {:ok, user_link} =
       UserLink
-      |> Ash.Changeset.for_create(:collect, %{link_id: link.id}, actor: user)
+      |> Ash.Changeset.for_create(:collect, Map.put(attrs, :link_id, link.id), actor: user)
       |> Ash.create(domain: Slink.Links, actor: user, authorize?: true)
 
-    user_link
+    # `collected_at` is not an accepted collect attribute (imports set it in a
+    # follow-up step), so tests that need a deterministic order force it here.
+    if collected_at do
+      user_link
+      |> Ash.Changeset.for_update(:update_user_link, %{}, actor: user)
+      |> Ash.Changeset.force_change_attribute(:collected_at, collected_at)
+      |> Ash.update!(domain: Slink.Links, actor: user)
+    else
+      user_link
+    end
   end
 
   def reload_link(link) do

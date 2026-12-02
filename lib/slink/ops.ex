@@ -57,9 +57,39 @@ defmodule Slink.Ops do
 
   ## Links
 
-  def submit_url(actor_ref, url, opts \\ []) do
+  @doc """
+  Collects `url` for the user identified by `actor_ref`.
+
+  This is the personal-collection entry point: it delegates to
+  `Slink.Links.Commands.CollectUrl`, which submits the link first when the URL
+  does not exist yet, then writes the user's collection.
+  """
+  def collect_url(actor_ref, url, opts \\ []) do
     with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(actor_ref) do
       Slink.Links.Commands.CollectUrl.run(user, url, opts)
+    else
+      {:ok, nil} -> {:error, :user_not_found}
+      error -> error
+    end
+  end
+
+  @doc """
+  Submits `url` to the platform on behalf of the user identified by `actor_ref`.
+
+  Goes through `Slink.Links.ensure_link_by_url/3`, so it is idempotent and shares
+  all of its rules with `collect_url/3`: normalization, visibility, submission
+  eligibility and the concurrent-insert race are decided there. It creates only
+  the shared `Slink.Links.Link` and never writes a `UserLink`.
+
+  Returns `{:ok, link, :created | :already_existed}`. Creating requires
+  submission eligibility (`allow_submit_at`); finding an existing link does not.
+  """
+  def submit_url(actor_ref, url, attrs \\ %{}) do
+    with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(actor_ref) do
+      Slink.Links.ensure_link_by_url(user, url, attrs)
+    else
+      {:ok, nil} -> {:error, :user_not_found}
+      error -> error
     end
   end
 

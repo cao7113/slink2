@@ -16,8 +16,7 @@ defmodule SlinkWeb.Api.LinksCommandsTest do
 
       assert result.link_id
       assert result.title == "Guides getting started"
-      assert result.created
-      refute result.already_collected
+      assert result.action == :created
       assert result.user_link.personal_note == nil
       assert result.user_link.title == nil
     end
@@ -30,19 +29,18 @@ defmodule SlinkWeb.Api.LinksCommandsTest do
       assert {:ok, second} = run_collect(user, %{url: url})
 
       assert second.link_id == first.link_id
-      refute second.created
-      assert second.already_collected
+      assert second.action == :already_collected
       assert second.user_link.id == first.user_link.id
     end
 
-    test "passes personal_note and private title through to UserLink" do
+    test "passes personal title and note through to UserLink" do
       user = Fixtures.eligible_user_fixture("endpoint-note@example.com")
 
       assert {:ok, %{link_id: link_id, user_link: user_link_info}} =
                run_collect(user, %{
                  url: "https://example.com/guides/getting-started",
-                 title: "My title",
-                 personal_note: "Read later"
+                 link: %{title: "Shared title"},
+                 user_link: %{title: "My title", personal_note: "Read later"}
                })
 
       assert user_link_info.title == "My title"

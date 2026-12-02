@@ -6,11 +6,12 @@
 ## 阅读顺序
 
 1. [项目概览](_overview.md) —— 定位、MVP 范围、分阶段目标（人工维护）
-2. [网站页面规划](pages.md) —— 首页 / 介绍页的信息架构与重构方案
-3. [核心链接模型](links-model.md) —— links / user_links / tags / sites 设计
-4. [用户认证](auth.md) —— Authx OIDC 接入
-5. [管理员与 AshAdmin](admin.md) —— 管理员授权与后台
-6. [浏览器插件](extension-collector.md) —— WXT 采集插件
+2. [首页改版：链接融合页](home.md) —— 当前主工作面实现
+3. [网站页面规划](pages.md) —— 首页 / 介绍页的信息架构与重构方案
+4. [核心链接模型](links-model.md) —— links / user_links / tags / sites 设计
+5. [用户认证](auth.md) —— Authx OIDC 接入
+6. [管理员与 AshAdmin](admin.md) —— 管理员授权与后台
+7. [浏览器插件](extension-collector.md) —— WXT 采集插件
 
 ## 按主题
 
@@ -19,7 +20,8 @@
 | 文档 | 状态 | 内容 |
 |---|---|---|
 | [_overview.md](_overview.md) | 人工维护 | 项目定位、核心 MVP、阶段计划 |
-| [pages.md](pages.md) | 已实现（2026-11-26） | 信息架构：`/` 链接首页、`/pages/*` 介绍页、文档重构 |
+| [home.md](home.md) | **v3.6 已实现** | 首页融合列表：完整详情、相对/绝对时间、授权标签编辑、备注字数与自动保存状态 |
+| [pages.md](pages.md) | 已实现（2026-11-26） | 信息架构：`/pages/*` 介绍页、文档重构（其 H1「双 Tab」已被 home.md 取代） |
 
 ### 领域模型
 
@@ -48,7 +50,10 @@
 
 | 文档 | 状态 | 内容 |
 |---|---|---|
-| [home.md](home.md) | 现状记录 | `/` 首页（HomeLive）与顶部导航细节 |
+| [navigation.md](navigation.md) | 现状记录 | 顶部导航（`Layouts.app/1`）元素 id、下拉行为、导航测试 |
+
+`home.md` 旧版（`/` 与导航的现状记录）已重构：导航细节拆到
+[navigation.md](navigation.md)，首页部分改写为融合页方案。
 
 ## 文档约定
 

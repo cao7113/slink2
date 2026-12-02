@@ -1,9 +1,12 @@
 # 网站页面规划与重构方案
 
 > 文档类型：方案
-> 状态：v0.2 已实现（2026-11-26，P1–P5）
+> 状态：v0.2 已实现（2026-11-26，P1–P5）；第 3 节的首页口径**已被
+> [首页改版：链接融合页](home.md) 取代**（双 Tab → 单一融合列表），
+> 本文保留为 `/pages/*` 与迁移过程的历史记录
 > 上游：[项目概览](_overview.md)（人工维护，本文不修改它）
-> 相关：[核心链接模型](links-model.md)、[浏览器插件](extension-collector.md)、[首页与导航现状](home.md)
+> 相关：[核心链接模型](links-model.md)、[浏览器插件](extension-collector.md)、
+> [首页改版](home.md)、[顶部导航](navigation.md)
 
 ## 1. 背景
 
@@ -67,6 +70,10 @@
 
 ## 3. 首页 `/`
 
+> **已被取代（2026-11-29）**：本节描述的「公共链接 / 我的收藏」双 Tab 方案
+> 将被 [home.md](home.md) 的融合页（单一列表 + 范围筛选）替换。
+> 本节保留当时的决策依据与实现口径，不再作为实现依据。
+
 ### 3.1 未登录
 
 目标：开屏即列表，让陌生人立刻看到“这里有什么”，而不是先读营销文案。
@@ -87,7 +94,7 @@
 - 第二个 Tab：**我的收藏**（`?tab=library`）；
 - 公共链接 Tab 中，未收藏的条目提供「收藏」按钮，直接调用
   `UserLink.collect`，无需跳转；
-- 我的收藏数据：`UserLink`（actor 本人）→ `link`，按 `favor_at desc` 分页；
+- 我的收藏数据：`UserLink`（actor 本人）→ `link`，按 `collected_at desc` 分页；
   条目额外展示个人备注，并提供「取消收藏」（后续可加「编辑备注」）；
 - 已登录时首屏不再放登录 CTA；保留「安装插件」入口。
 
@@ -125,7 +132,7 @@ Link
 UserLink
 |> Ash.Query.filter(user_id == ^user.id)
 |> Ash.Query.load(link: [:site, :tags])
-|> Ash.Query.sort(favor_at: :desc)
+|> Ash.Query.sort(collected_at: :desc)
 |> Ash.Query.limit(25)
 |> Ash.Query.offset(page * 24)
 |> Ash.read(domain: Slink.Links, actor: user)
@@ -347,6 +354,6 @@ end
 - [项目概览](_overview.md)
 - [核心链接模型](links-model.md)
 - [浏览器插件](extension-collector.md)
-- [首页与导航现状](home.md)
+- [首页改版：链接融合页](home.md)、[顶部导航](navigation.md)
 - 代码：`lib/slink/links/link.ex`、`lib/slink/links/user_link.ex`、
   `lib/slink_web/router.ex`、`lib/slink_web/components/layouts.ex`

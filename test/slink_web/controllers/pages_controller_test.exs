@@ -10,7 +10,7 @@ defmodule SlinkWeb.PagesControllerTest do
   test "landing keeps the product story and links to the extension", %{conn: conn} do
     response = conn |> get(~p"/pages/landing") |> html_response(200)
 
-    assert response =~ "Save the good"
+    assert response =~ "Collect the good"
     assert response =~ ~s(id="landing-extension-link")
     assert response =~ ~s(href="/pages/extension")
     assert response =~ ~s(id="landing-sign-in-link")

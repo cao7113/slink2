@@ -52,11 +52,11 @@ type TokenResponse = {
   user: { id: string; email: string };
 };
 
+type CollectAction = 'created' | 'collected' | 'already_collected';
+
 type CollectResponse = {
   link_id: string;
-  action: 'created' | 'collected' | 'already_collected';
-  created: boolean;
-  already_collected: boolean;
+  action: CollectAction;
 };
 
 type CollectOutcome =
@@ -573,8 +573,8 @@ async function collectLink(
 
   return {
     ok: true,
-    created: body.created,
-    alreadyCollected: body.already_collected,
+    created: body.action === 'created',
+    alreadyCollected: body.action === 'already_collected',
   };
 }
 
@@ -674,15 +674,15 @@ function isTokenResponse(value: unknown): value is TokenResponse {
   );
 }
 
+function isCollectAction(value: unknown): value is CollectAction {
+  return value === 'created' || value === 'collected' || value === 'already_collected';
+}
+
 function isCollectResponse(value: unknown): value is CollectResponse {
   if (typeof value !== 'object' || value === null) return false;
 
   const body = value as Record<string, unknown>;
-  return (
-    typeof body.link_id === 'string' &&
-    typeof body.created === 'boolean' &&
-    typeof body.already_collected === 'boolean'
-  );
+  return typeof body.link_id === 'string' && isCollectAction(body.action);
 }
 function isPendingAuthRequest(value: unknown): value is PendingAuthRequest {
   if (typeof value !== 'object' || value === null) return false;

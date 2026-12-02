@@ -1,23 +1,18 @@
-defmodule Slink.Links.UrlNormalizer do
+defmodule Slink.Links.Url.Normalizer do
   @moduledoc """
-  Builds the canonical `url_key` used for global link uniqueness.
+  Builds the normalized identity of a URL: its comparison `key` plus the derived
+  site information (`scheme`, `host`, `origin`).
 
-  The normalized key keeps the URL's identity while removing differences that
-  do not describe a different resource:
+  Pure and self-contained: it trims the input, validates the scheme and host,
+  and applies the rules documented in `docs/links-model.md` section 3.6. It
+  knows nothing about the `Url` struct or about storage - `Slink.Links.Url`
+  composes it.
 
-    * only `http` and `https` are accepted
-    * scheme and host are lowercased
-    * a leading `www.` is removed from public hosts
-    * userinfo (`user:pass@`) and fragments (`#...`) are dropped
-    * default ports (`:80` for http, `:443` for https) are dropped
-    * path trailing slashes are dropped from the key and from the stored URL
-    * tracking query parameters are removed and the remaining parameters are
-      sorted
-    * percent-encoded unreserved characters are decoded and all other percent
-      escapes are uppercased
-
-  The original URL is stored separately by the caller; this module only
-  produces the comparison key and the derived site information.
+  The key is what makes two spellings of the same resource compare equal:
+  scheme and host are lowercased, a leading `www.` is merged, userinfo and
+  fragments are dropped, default ports and path trailing slashes are removed,
+  tracking query parameters are stripped and the rest are sorted, and percent
+  escapes are canonicalized.
   """
 
   @tracking_keys ~w(
@@ -25,8 +20,7 @@ defmodule Slink.Links.UrlNormalizer do
     _ga _gl mc_cid mc_eid igshid mkt_tok
   )
 
-  @type normalized :: %{
-          url: String.t(),
+  @type parts :: %{
           key: String.t(),
           scheme: String.t(),
           host: String.t(),
@@ -34,48 +28,30 @@ defmodule Slink.Links.UrlNormalizer do
         }
 
   @doc """
-  Normalizes `url`, returning the canonical key plus the derived site origin.
+  Normalizes `raw` (trimmed first) into `{:ok, parts}` or `{:error, reason}`.
+
+  `reason` is one of `:empty`, `:whitespace`, `:unsupported_scheme`,
+  `:missing_host`, `:invalid_query` or `:invalid`.
   """
-  @spec normalize(String.t()) :: {:ok, normalized()} | {:error, atom()}
-  def normalize(url) when is_binary(url) do
-    url = url |> String.trim() |> strip_trailing_slash()
+  @spec normalize(String.t()) :: {:ok, parts()} | {:error, atom()}
+  def normalize(raw) when is_binary(raw) do
+    raw = String.trim(raw)
 
     cond do
-      url == "" ->
+      raw == "" ->
         {:error, :empty}
 
-      Regex.match?(~r/\s/, url) ->
+      Regex.match?(~r/\s/, raw) ->
         {:error, :whitespace}
 
       true ->
-        url
+        raw
         |> URI.parse()
-        |> normalize_uri(url)
+        |> parse_uri(raw)
     end
   end
 
-  def normalize(_url), do: {:error, :invalid}
-
-  @doc """
-  Normalizes `url` like `normalize/1`, but converts a failure into an
-  `Ash.Error.Changes.InvalidAttribute` on the `:url` field, ready to be
-  returned from an action or added to a changeset.
-  """
-  @spec normalize_for_changeset(String.t()) :: {:ok, normalized()} | {:error, Exception.t()}
-  def normalize_for_changeset(url) do
-    case normalize(url) do
-      {:ok, normalized} ->
-        {:ok, normalized}
-
-      {:error, reason} ->
-        {:error,
-         Ash.Error.Changes.InvalidAttribute.exception(
-           field: :url,
-           value: url,
-           message: error_message(reason)
-         )}
-    end
-  end
+  def normalize(_raw), do: {:error, :invalid}
 
   @doc """
   Returns the user-facing message for an error reason returned by `normalize/1`.
@@ -88,30 +64,16 @@ defmodule Slink.Links.UrlNormalizer do
   def error_message(:invalid_query), do: "contains an invalid query string"
   def error_message(_reason), do: "is not a valid URL"
 
-  # A trailing slash never changes which resource a URL points at, so it is
-  # dropped from the stored URL as well as from the key. Queries and fragments
-  # are left alone so a value that happens to end in `/` (for example
-  # `?next=/`) is never rewritten.
-  defp strip_trailing_slash(url) do
-    case URI.parse(url) do
-      %URI{query: nil, fragment: nil} -> String.replace(url, ~r{/+\z}, "")
-      _other -> url
-    end
-  end
-
-  defp normalize_uri(%URI{scheme: scheme} = uri, original) when is_binary(scheme) do
+  defp parse_uri(%URI{scheme: scheme} = uri, raw) when is_binary(scheme) do
     case String.downcase(scheme) do
-      scheme when scheme in ["http", "https"] ->
-        normalize_http(uri, scheme, original)
-
-      _other ->
-        {:error, :unsupported_scheme}
+      scheme when scheme in ["http", "https"] -> parse_http(uri, scheme, raw)
+      _other -> {:error, :unsupported_scheme}
     end
   end
 
-  defp normalize_uri(_uri, _original), do: {:error, :invalid}
+  defp parse_uri(_uri, _raw), do: {:error, :invalid}
 
-  defp normalize_http(%URI{host: host} = uri, scheme, original)
+  defp parse_http(%URI{host: host} = uri, scheme, _raw)
        when is_binary(host) and host != "" do
     host = normalize_host(host)
 
@@ -122,7 +84,6 @@ defmodule Slink.Links.UrlNormalizer do
 
       {:ok,
        %{
-         url: original,
          key: build_key(scheme, host, port, path, query),
          scheme: scheme,
          host: site_host,
@@ -131,7 +92,7 @@ defmodule Slink.Links.UrlNormalizer do
     end
   end
 
-  defp normalize_http(_uri, _scheme, _original), do: {:error, :missing_host}
+  defp parse_http(_uri, _scheme, _raw), do: {:error, :missing_host}
 
   defp normalize_host(host) do
     host

@@ -1,57 +1,415 @@
-# 首页与顶部导航
+# 首页：融合链接页（现状与布局决策）
 
-> 文档类型：现状记录
-> 状态：`/` 已改为 `SlinkWeb.HomeLive`（见 [网站页面规划](pages.md)）；
-> 原营销 landing 已迁移到 `/pages/landing`。本文保留下方导航表格，
-> 首页实现以 `pages.md` 与 `lib/slink_web/live/home_live.ex` 为准。
+> 状态：v3.26（2026-12-02），P0–P5 及列表展开体验优化已实现。本文描述**当前实现**。
+> 未实施项见「未做与后续优化」。上游：
+> [项目概览](_overview.md)、[顶部导航](navigation.md)。
+> 相关：[核心链接模型](links-model.md)、[收藏功能设计](collect-design.md)、
+> [浏览器插件](extension-collector.md)、[网站页面规划](pages.md)。
 
-## 首页
+## 1. 概述
 
-`/` 由 `SlinkWeb.HomeLive` 渲染（`lib/slink_web/live/home_live.ex`）：
+`/` 是链接列表的默认视图：**一个融合列表**，每行 = 共享 `Link` + 当前用户的
+`UserLink`（可能为空）。收藏不是另一个页面，而是列表上的一种状态。
 
-- 未登录：公共链接流 + `#home-sign-in-link` + `#home-extension-link`；
-- 已登录：默认公共链接流，`#home-tabs` 可切换到「我的收藏」；
-- 列表使用 stream + 「加载更多」（`#home-load-more`），空状态 `#home-empty`；
-- 收藏 / 取消收藏按钮分别为 `#collect-<link_id>` / `#uncollect-<user_link_id>`。
+目标：
 
-营销 landing 现在位于 `/pages/landing`
-（`lib/slink_web/controllers/page_html/landing.html.heex`），插件引导页位于
-`/pages/extension`。
+- 范围、排序、标签、站点、关键词全部用 URL 参数表达，可分享、可后退；
+- 收藏/取消、私人标题/备注、详情面板都在列表内完成；
+- 键盘可完成移动、打开、收藏、编辑、搜索；
+- 游客看到同一列表（无个人层、无身份筛选），收藏时引导登录。
 
-## 顶部导航
+非目标：多风格/多视图、私人标签与分组、公开个人主页/关注/点赞、全文检索
+与排序评分、推荐/热度、编辑请求界面。
 
-`SlinkWeb.Layouts.app/1` 按登录状态和权限组合：
+术语约定：
 
-| 元素 | id | 显示条件 |
-|---|---|---|
-| 品牌 / 首页 | — | 始终 |
-| Home 链接 | — | 始终（小屏隐藏） |
-| Extension 链接 | `#nav-extension-link` → `/pages/extension` | 始终（小屏隐藏） |
-| Dev 菜单 | `#dev-tools` / `#dev-tools-toggle` / `#dev-tools-menu` | `dev_routes` 开启（开发环境） |
-| Admin 菜单 | `#admin-tools` / `#admin-tools-toggle` / `#admin-tools-menu` | 当前用户是管理员 |
-| Admin 仪表盘链接 | `#admin-dashboard-link` → `/admin` | 管理员菜单内 |
-| 用户菜单 | `#user-tools` / `#user-tools-toggle` / `#user-tools-menu` | 已登录 |
-| 邮箱 | `#current-user-email` | 已登录 |
-| 管理员标记 | `#current-user-admin`（`(admin)`） | 管理员 |
-| OIDC Grants | `#oidc-authorization-link` | 已登录（新窗口打开 Authx 授权页） |
-| Sign out | `#sign-out-link`（DELETE `/sign-out`） | 已登录 |
-| 登录按钮 | `#sign-in-link` → `/auth/user/authx` | 未登录 |
-| 主题切换 | `.theme_toggle` | 始终 |
+- `Collect`：将链接加入个人收录；`Uncollect`：取消个人收录。页面操作、提示与键盘帮助统一使用这两个术语。
+- `Favor`（喜欢）与 `Read later`（稍后再读）是未来独立操作，不等同于 `Collect`。
 
-下拉菜单：
+## 2. 模块与路由
 
-- CSS `assets/css/app.css` 的 `.nav-tools` 规则负责 hover / focus 展开；
-- `assets/js/app.js` 处理点击切换、点击外部关闭、键盘 focus 与
-  `aria-expanded` 同步。
+| 项 | 位置 |
+|---|---|
+| 首页 LiveView | `SlinkWeb.Links.DefaultLive`（`lib/slink_web/live/links/default_live.ex`） |
+| feed 读取 | `Slink.Links.Queries.Feed.page/3`（`lib/slink/links/queries/feed.ex`） |
+| 行类型 | `Slink.Links.Queries.FeedItem`（`feed_item.ex`） |
+| 读 action | `Link.read_feed`（`lib/slink/links/link.ex`） |
+| 测试 | `test/slink_web/live/links/default_live_test.exs`、`test/slink/links/queries/feed_test.exs` |
 
-`Dev` 菜单当前包含 Live Dashboard（`/dev/dashboard`）。
+`Queries` 与 `Commands` 对称，都是 `Slink.Links` 的**下游**：只读组合依赖
+Links/资源，`Links` 不反向依赖 Queries。
 
-## 测试
+路由由编译期配置选择，便于换实现或回滚：
 
-```sh
-mix test
+```elixir
+# lib/slink_web/router.ex
+@link_list_live Application.compile_env(:slink, :link_list_live, SlinkWeb.Links.DefaultLive)
+
+scope "/" do                       # 不加 alias：模块已是全名
+  pipe_through :browser
+  ash_authentication_live_session :home_routes,
+    on_mount: [{SlinkWeb.Auth.LiveUserAuth, :live_user_optional}] do
+    live "/", @link_list_live, :index
+  end
+end
 ```
 
-`test/slink_web/controllers/page_controller_test.exs` 覆盖游客/已登录两种
-导航状态；`test/slink_web/admin_dashboard_test.exs` 覆盖管理员才可见的
-Admin 菜单。
+## 3. 融合行 FeedItem
+
+| 字段 | 来源 / 含义 |
+|---|---|
+| `id` | `links.id`，行稳定键；DOM `#link-<id>` |
+| `link` | `title` / `url` / `desc` / `visibility` / `inserted_at` / `updated_at`，含 `site`、`tags` |
+| `my_user_link_id` | 为空即未收藏 |
+| `my_title` | `user_links.title`，私人标题覆盖 |
+| `my_note` | `user_links.personal_note` |
+| `my_collected_at` | 收藏时间 |
+| `collected?` | `my_user_link_id != nil` |
+| `mine?` | 服务端算 `link.submitter_id == actor.id`，不下发邮箱 |
+| `private?` | `link.visibility == :private`，只会出现在提交者自己的行上 |
+| `timestamp` | 按当前 `sort` 取 `updated_at` / `inserted_at` / `my_collected_at` |
+| `display_title` | `my_title \|\| link.title`（展示规则唯一处） |
+| `display_note` | `my_note`，未收藏为 `nil` |
+
+不变式：
+
+| 编号 | 不变式 |
+|---|---|
+| I1 | 一页内同一 URL 只出现一次（`UserLink` 侧由 `UNIQUE(link_id, user_id)` 保证） |
+| I2 | 不展示他人的 `user_links`；由 `UserLink` read 策略保证，不靠 UI 过滤 |
+| I3 | 游客 `my_*` 全为 `nil`，且不查询 `user_links` |
+| I4 | `private` 只对提交者可见，由 `Link` read 策略保证 |
+| I5 | 收藏态以服务端为准；失败用 flash 明示，不留假状态 |
+| I6 | 同一数据集下，登录用户的 `all` = `collected` ∪ `uncollected` |
+
+## 4. 查询与筛选
+
+同一出口 `Queries.Feed.page/3`，按 scope 选两种形态：
+
+```text
+形态 A（Link 基准）    scope ∈ {all, uncollected, mine}
+形态 B（UserLink 基准）scope == collected（sort=collected 才能成立）
+```
+
+- 形态 A 通过受限加载取回「我自己的」`user_links`
+  （`load(user_links: Ash.Query.filter(UserLink, user_id == ^actor.id))`），
+  策略链仍然生效；游客跳过该加载。
+- 形态 B `load(link: [:site, :tags])`，tag/site/q 通过 `link` 关系过滤。
+- `page(actor, params, opts \\ [])` 返回 `{:ok, items, more?}`；
+  `params` 支持 atom/string 键，`opts` 支持 `:page_size`（默认 24）。
+
+### 4.1 范围 `scope`
+
+| 值 | 含义 | 登录 |
+|---|---|---|
+| `all`（默认） | 我能看到的全部，**含自己提交的 private** | 否；游客即 public |
+| `collected` | 我收藏的（含自己收藏的 private） | 是 |
+| `uncollected` | 我能看到但未收藏的（与 collected 互补，I6） | 是 |
+| `mine` | 我提交的，含 private | 是 |
+
+游客带身份 scope 时忽略参数、回落 `all`；回落同时在 `Feed.normalize/2` 和
+`read_feed` 内有兜底。
+
+### 4.2 排序 `sort`
+
+| 值 | 排序键 | 备注 |
+|---|---|---|
+| `updated`（默认） | `updated_at desc, id desc` | 所有范围 |
+| `submitted` | `inserted_at desc, id desc` | `mine` 的默认 |
+| `collected` | `collected_at desc, id desc` | 仅 `collected` 范围；其他范围回落 |
+
+### 4.3 筛选
+
+- `tag`：一个或多个公共标签名；多选时条目必须同时包含全部选中 tag（AND）；
+  `tags.name` 是 ci_string，大小写不敏感。单选旧链接 `?tag=Elixir` 继续兼容；
+- `site`：host 相等，参数统一小写；
+- `q`：对 `title` / `url` / `desc` 做 `ILIKE '%q%'`；先 `trim`、上限 100
+  字符、转义 `%` `_` `\`；空串视为无。输入停止 300ms 后实时筛选，并用
+  URL replace 更新查询参数；Enter 或放大镜按钮可立即提交；
+- 桌面搜索框宽度固定为 38rem，窄屏按可用宽度适配；高度为 40px。启用的筛选 chips
+  以小字号显示在搜索框下方，可分别清除；同时启用多个筛选时显示 `Clear all`。
+- 条目和展开详情中的 tag 共享 URL 选中状态：点击切换筛选，再点高亮 tag 可取消；
+  后续右侧 tag 列表可复用这一状态。
+- 三者可组合，且作用于 link，不影响 scope 的 `exists` 子句。
+
+### 4.4 分页
+
+「加载更多」：`limit(page_size + 1)` 探测下一页，stream `at: -1` 追加；
+切换 scope/sort/筛选时 `reset: true` 重拉。`page` 只存在于 LiveView 内部，
+不写入 URL。`offset` 翻页期间插入新行可能重复/跳项，MVP 接受；keyset 分页
+未做。Feed 末尾显示已到底的提示；按 `n` 会将高亮向下移动一个页面，若目标行
+尚未加载则先加载下一页，未高亮时选中首条。
+
+## 5. URL 状态
+
+| 参数 | 取值 | 默认 | 非法值 |
+|---|---|---|---|
+| `scope` | `all` / `collected` / `uncollected` / `mine` | `all` | 回落 `all` |
+| `sort` | `updated` / `collected` / `submitted` | 按范围 | 回落范围默认 |
+| `tag` | 字符串或字符串列表 | 无 | 无匹配即空结果 |
+| `site` | host 字符串 | 无 | 同上 |
+| `q` | 字符串 | 无 | 空白视为无 |
+| `link` | uuid | 无 | 非法/不可见 → 不打开面板 |
+
+约定：
+
+- 参数**白名单归一化**，绝不把 query 直接塞进 filter；
+- 切换 scope/sort/tag/site/q → 重置分页并重拉；`link` 变化**只更新面板**；
+- 一律 `push_patch`，前进/后退可用；scope/sort 切换保留 tag/site/q；
+- `?tab=` 一律忽略（F7），旧外链落到默认视图；
+- 登录回流依赖 `store_return_to`，`path + query_string` 原样保留。
+
+## 6. 页面与交互
+
+```text
+[顶部导航]
+┌─────────────────────────────────────┬───────────────────────┐
+│ ┌ 筛选操作区（滚动时固定）───────┐  │ Tags（待实现）         │
+│ │ [scope chips] [sort] [?]        │  ├───────────────────────┤
+│ │ [搜索框] [筛选 chips]           │  │ Popular sites（待实现）│
+│ └────────────────────────────────┘  │                       │
+│ [FeedItem]                           │                       │
+│   [详情：URL / 操作 / 原地编辑]       │                       │
+│ [FeedItem]                           │                       │
+│ [Load more]                          │                       │
+└─────────────────────────────────────┴───────────────────────┘
+```
+
+- 桌面布局为左侧筛选操作区与链接列表、右侧 Tag 和 Popular sites 区域；右侧栏滚动时保持在视口内，较窄屏幕改为单栏。
+- 首页顶部留白为 12px（窄屏）/16px（较宽屏）；桌面主栏与侧栏间距为 24px，条目间距为 10px，侧栏模块间距为 12px。
+- 筛选操作区（scope、sort、搜索与当前筛选 chips）在页面滚动时吸附于固定顶部导航下方。
+  它仍处于正常文档流中；链接列表继续使用页面原生上下滚动，不创建独立滚动容器。
+- 筛选区与列表内容使用相同列宽；高亮行在上移或下移时会避开顶部导航和筛选区，始终滚入可视区域。
+- 右侧 Tag / Popular sites 当前仅提供布局占位，数据与筛选入口尚未实现。
+- 游客：隐藏身份 scope 与 `collected` 排序；全局导航保留登录和 Extension 入口；
+  点 Collect 跳登录。
+- 行：`#link-<id>`；收起时按顺序显示标题、host / 提交相对时间 / 提交者 ID 前 6 位 /
+  已收藏时的相对收录时间、标签、Personal note 摘要（无备注则省略）；host 与标签可点击筛选。
+- 提交者或管理员在紧凑态也可直接添加标签；已有标签的移除仍在展开态操作。
+- Copy link 按钮紧邻标题链接；未收藏时书签图标、已收藏时划线书签图标与上下箭头
+  统一在标题行右上角，图标按钮保留无障碍名称与悬停提示，展开前后位置不变。
+- 私人层编辑：已收藏条目展开后显示完整 Personal note 和私人标题自动保存输入框，
+  停止输入约 500ms 或离开输入框时保存。展开时不自动聚焦；`i` 聚焦备注并将光标放在末尾。
+  私人标题已有值时显示该值；未设置时输入保持空白，以 placeholder 提示可设置自定义标题，不显示额外字段标签。
+  保持共享标题不变时不产生私人覆盖，清空标题回退共享标题。
+  保存失败保留输入并显示错误；未收藏**无编辑入口**。
+- 详情面板：`?link=` 打开后在原卡片内展开，不增加第二层卡片；标题保持原位，展开区按顺序显示
+  完整 URL、站点与提交/提交者/收录时间、标签、完整 Personal note 编辑区及私人标题输入。
+  不显示提交者邮箱；完整展示名列入后续 TODO。目标不在列表中时，面板提供完整信息。
+- 如果目标不在当前已加载的 stream 中，详情会在列表后兜底展示，并提示该条目不在已加载列表中。
+- 空状态：按 scope 分支；有筛选但无结果时显示「No matching links」与
+  `Clear filters`；查询失败保留工具栏并提供重试。
+
+### 列表条目与展开模式
+
+**状态：v3.6 已实现。** 保留单一融合列表，不另设详情页或独立详情侧栏；
+详情直接延展原卡片，列表与展开态沿用同一信息顺序和操作区。
+
+#### 收起时的条目
+
+- 内容严格按顺序展示：可点击标题（标题末尾带外链图标）和紧邻标题的 Copy link 按钮；
+  host、提交相对时间、提交者 ID 前 6 位、已收藏时的相对收录时间；标签与可用时的标签添加输入框；
+  Personal note 摘要。
+- 标题默认使用有效标题（共享标题或用户的私人覆盖标题），最多两行；没有私人覆盖时直接使用共享标题。
+- Personal note 摘要最多两行；无备注时完全省略。摘要只读，编辑在展开时完成。
+- 收藏/取消收藏图标及展开箭头位于标题行右上侧；标题使用剩余宽度并可自然换行。
+  标签和站点可点击筛选。
+
+#### 展开时的内容
+
+- 只有选中的一个条目展开。标题仍保留在条目顶部，完整显示且不重复；Copy link 仍紧邻标题。
+- 标题下方按顺序显示完整 URL（可点击、带外链图标，Copy link 紧邻 URL）；站点、
+  提交时间、提交者、已收藏条目的收录时间；标签；Personal note 编辑框；私人标题输入框。
+- 提交时间先显示相对时间，并追加绝对时间；不显示「Site / Submitted / Submitter」字段标签，
+  提交者暂时显示 ID 前 6 位，不展示邮箱。
+  后续以产品允许公开的提交者展示名替换，见下方 TODO。
+- 已收藏条目在站点/提交信息旁显示相对收录时间和完整绝对时间；未收藏条目不显示收录时间。
+- Personal note 摘要只在紧凑态显示并使用低对比度样式；展开态只显示完整编辑区，避免重复。
+  输入框横向占满可用行宽，显示当前字符数 / 2000 及即时自动保存状态；展开时不自动聚焦，
+  按 `i` 聚焦并将光标放在文字末尾。保存失败保留输入并显示错误状态。
+- 私人标题输入框位于 Personal note 之后；已有私人标题时显示其内容，未设置时通过 placeholder
+  提示可输入自定义标题，不显示额外字段标签；修改后自动保存，清空后回退显示共享标题。
+- 有权限的提交者或管理员可在标签区添加、移除标签；其他用户只能浏览或按标签筛选。
+- 展开详情中的站点与提交时间使用自然句式展示，不显示字段标签；个人收录时间追加在相同信息行中。
+  完整链接直接展示，不显示 URL 字段标签。
+- Copy link 与标签编辑控件位于各自内容旁；收藏/取消收藏图标和展开箭头统一在标题行右上侧，
+  展开前后位置不变。其余详情内容在原卡片内纵向延展，不另建详情卡片。
+
+#### 展开/收起与操作行为
+
+- 每行使用**上下箭头图标**表示展开/收起，不显示「详情」等按钮文字。箭头固定在标题行右上角的操作组中，展开前后不移动；通过方向变化表达状态。
+- 箭头是独立的展开按钮，不与打开原链接、收藏或编辑操作共用点击区域；提供明确的无障碍名称、状态及悬停提示。
+- 展开仍对应现有 `?link=<id>` URL 状态；点击箭头切换当前条目，浏览器前进/后退可恢复展开状态。展开态点击卡片空白处不收起，只有点击展开箭头或键盘操作才切换状态。
+- 移动高亮时会先收起当前展开项；`Esc` 在输入框/备注区等可编辑控件有焦点时仅失焦；无输入焦点时先关闭详情并保留高亮，再按一次清除高亮。
+- `i` 聚焦 Personal note 输入框并将光标放在末尾；打开详情不自动聚焦。备注和私人标题均自动保存；清空私人标题后回退显示原始共享标题。
+- `t` 为当前高亮条目打开详情并聚焦添加标签输入框；只有有权限编辑标签时生效。
+- 桌面与窄屏采用相同的信息顺序和箭头位置规则；窄屏只允许自然换行，不将展开内容改成另一种详情模式。
+
+#### 待办（TODO）
+
+- TODO：建立或接入允许公开的提交者展示名；完成后将临时显示的 ID 前 6 位替换为展示名。
+
+### 动作矩阵
+
+| 动作 | 游客 | 登录未收藏 | 登录已收藏 | 提交者 |
+|---|---|---|---|---|
+| 打开原链接 / 详情 | ✅ | ✅ | ✅ | ✅ |
+| `Collect` | 引导登录 | ✅ `Links.collect_link/3` | — | ✅ |
+| `Uncollect` | ❌ | — | ✅ `Links.uncollect/2` | ✅ |
+| 私人标题 / 备注 | ❌ | ❌ | ✅ `Links.update_user_link/3` | ✅ |
+| 共享标题/描述/标签 | ❌ | ❌ | ❌ | ✅ `Links.update_link/3` |
+| 可见性 / 删除 | ❌ | ❌ | ❌ | ✅（无他人引用时） |
+
+## 7. 键盘
+
+`.FeedKeys` colocated hook 负责行高亮与快捷键；高亮/帮助浮层在客户端完成，
+服务端处理 open/collect/uncollect 与个人字段自动保存事件，与鼠标路径共用 handler。
+快捷键帮助浮层也按以下功能分类展示。
+
+### 导航与选中
+
+| 键 | 行为 |
+|---|---|
+| `j` / `k` | `j` 下移、`k` 上移一项 |
+| `↓` / `↑` | 下/上移动一项 |
+| `←` / `→` | 在 scope 间循环切换；展开编辑器时会提示先收起 |
+| `f` | 关闭当前详情（若已展开），并高亮、滚动至首条 Feed |
+| `n` | 向下移动一个 Feed 页面；目标尚未加载时自动加载更多，至末尾后显示提示 |
+| `Enter` | 打开当前高亮行的详情 |
+| `Esc` | 可编辑控件失焦；否则关闭帮助或详情并保留行高亮；没有打开的层时清除高亮 |
+
+首次按 `j` / `k` 或方向键时选中鼠标附近的可见条目；若详情已展开则先收起。
+
+### 链接操作
+
+| 键 | 行为 |
+|---|---|
+| `o` | 新窗口打开原链接 |
+| `c` | 收藏高亮行 |
+| `u` | 请求取消收藏高亮行；确认后删除个人收录记录及其私人标题、备注 |
+
+取消收藏会先显示应用内确认对话框；取消时保留收录及私人内容，确认后才执行删除。
+
+### 编辑
+
+| 键 | 行为 |
+|---|---|
+| `i` | 聚焦 Personal note 并将光标放在末尾；条目收起时先展开已收藏条目 |
+| `t` | 为当前高亮条目打开详情并聚焦添加标签输入框（需有编辑权限） |
+
+### 搜索与帮助
+
+| 键 | 行为 |
+|---|---|
+| `/` | 聚焦搜索框，并将光标移到文字末尾 |
+| `h` / `?` | 快捷键帮助浮层 |
+
+约束：焦点不在输入控件内、无 Ctrl/Alt/Meta、IME 组合期间不响应；每个快捷键
+都有等价按钮；浮层 `role="dialog"` + 焦点管理。`.CopyLink` 负责复制 URL，
+经服务端 flash 反馈。
+
+## 8. 数据读取实现要点
+
+- `read_feed` 用 `prepare fn` + `context.actor` 实现 scope/filter（多分支）；
+  **preparation 在 `Ash.Query.for_read/4` 时执行，actor 必须传给 `for_read`**，
+  否则会被当作游客。
+- `all` 不重复写 policy 条件，`visibility == :public or submitter_id == me`
+  由 `Link` 读策略负责。
+- 索引：`links(visibility, updated_at desc, id desc)`、
+  `links(submitter_id, updated_at desc, id desc)`、
+  `user_links(user_id, collected_at desc, id desc)`（迁移
+  `20261130041912_add_feed_indexes`）。
+- 相关 action：`Link.read_feed`；门面写入函数 `Links.collect_link/3`、
+  `uncollect/2`、`update_user_link/3`、`update_link/3`。
+
+## 9. 测试
+
+- `test/slink/links/queries/feed_test.exs`：scope/sort 矩阵、`all` 含自己
+  private、I6 互补、他人 private/备注不可见、tag/site/q 过滤与组合、
+  分页、FeedItem 映射与空值回退。
+- `test/slink_web/live/links/default_live_test.exs`：游客/登录视图、scope
+  chips、排序、收藏/取消三条路径、备注摘要与展开编辑、标题自动保存、收录时间、详情面板与隐私、搜索与筛选
+  chips、空状态、`?tab=` 忽略、数据属性与帮助入口。
+- JS hooks 不进 ExUnit；以 `mix assets.build` + 手工浏览器验收（高亮、IME、
+  焦点）。
+- 回归：导航、Admin/Dev、`/pages/*` 测试不受影响。
+
+## 10. 决策与未做
+
+已定：
+
+- 单一融合列表；`all` 含自己 private（F2）；游客退化为 public；
+- 详情在所选 FeedItem 下原地展开，展示与收藏、编辑等操作都在当前条目内完成；
+  右侧预留给未来的热门标签/热门站点；未收藏不可加备注（F5）；
+- 详情省略重复标题；备注摘要仅在收起行显示，标题/备注输入在展开状态自动保存；
+  `collected_at` 收起时相对显示、展开后绝对显示；`j/k` 移动时收起详情；
+- 首页实现可替换、编译期配置（F13）；快捷键最小集默认开启（F4）；
+- 不保留 `?tab=` 兼容（F7）；不显示邮箱，昵称字段就绪前只显示 `mine?`（F11）；
+- 游客收藏登录回流沿用 collect-design D11（F8）。
+
+未做（按需再评估）：精确计数（F12）、keyset 分页、多风格（F1）、私人标签
+（F9）、热度/点击排序（F6）。
+
+后续优化：实现右侧 Tag / Popular sites 的数据聚合与筛选入口；`DefaultLive` 已约 1400 行，计划把工具栏、
+行、详情面板、帮助浮层拆成函数组件（不用 LiveComponent），并把 `.FeedKeys` /
+`.CopyLink` 移入 `assets/js` 外部 hooks。
+
+## 11. 参考
+
+- [项目概览](_overview.md)、[顶部导航](navigation.md)、[网站页面规划](pages.md)
+- [核心链接模型](links-model.md)、[收藏功能设计](collect-design.md)、
+  [浏览器插件](extension-collector.md)
+- 代码：`lib/slink_web/live/links/default_live.ex`、
+  `lib/slink/links/queries/feed.ex`、`lib/slink/links/queries/feed_item.ex`、
+  `lib/slink/links/link.ex`、`lib/slink/links.ex`、`lib/slink_web/router.ex`
+- 测试：`test/slink_web/live/links/default_live_test.exs`、
+  `test/slink/links/queries/feed_test.exs`、`test/support/links_fixtures.ex`
+
+## 12. 修订记录
+
+- v2.5（2026-12-01）：首页调整为左侧筛选与列表、右侧 Tag / Popular sites 布局；
+  筛选操作区滚动时固定在顶部导航下方，右侧内容暂留占位。
+- v2.6（2026-12-01）：右侧栏滚动时保持可见；高亮移动避开固定筛选区，首次 j/k 或方向键
+  选择鼠标附近的可见条目，并支持方向键导航。
+- v2.7（2026-12-01）：统一当前个人收录操作为 `Collect` / `Uncollect`，并明确未来
+  `Favor` 与 `Read later` 为独立操作。
+- v2.8（2026-12-01）：Esc 关闭详情或帮助时保留行高亮，可再次按 Enter 打开详情。
+- v3.0（2026-12-01）：落实列表条目与展开模式优化；加入备注摘要/展开输入、
+  标题自动保存、双格式收录时间、提交者短 ID 及固定箭头操作。
+- v3.1（2026-12-01）：将行内操作统一到卡片右下角；展开信息改为原卡片内联补充，
+  保持标题、备注与操作区一致，移除重复的详情操作。
+- v3.2（2026-12-01）：收起态标题增加可点击的外链图标，标题文字与图标均打开原始链接。
+- v3.3（2026-12-01）：Copy link 按钮移至标题链接旁；不在当前列表中的详情将复制按钮放在完整 URL 旁。
+- v3.4（2026-12-01）：展开详情中的完整 URL 增加外链图标及相邻的 Copy link 按钮。
+- v3.5（2026-12-01）：紧凑行增加提交者短 ID 与基于提交时间的相对时间。
+- v3.6（2026-12-02）：收起标题限制为两行、展开显示完整标题；补充备注字数/保存状态，
+  并按共享链接的既有授权支持标签增删。
+- v3.7（2026-12-02）：将 Collect / Uncollect 与展开箭头从卡片右下角移至标题行右上角，
+  标题在剩余宽度内自然换行。
+- v3.8（2026-12-02）：Collect / Uncollect 改为书签与划线书签图标按钮，保留无障碍名称和悬停提示。
+- v3.9（2026-12-02）：收紧展开态标题与完整 URL 之间的间距，避免面板边距叠加。
+- v3.10（2026-12-02）：移除展开态标题与 URL 之间的分隔线并进一步收紧间距。
+- v3.11（2026-12-02）：收藏快捷键改为 `c`；取消收藏增加说明私人标题和备注将被删除的确认对话框。
+- v3.12（2026-12-02）：加宽搜索框并整合放大镜按钮；输入停顿 300ms 后实时筛选，Enter 仍可立即提交。
+- v3.13（2026-12-02）：搜索框延展占据筛选行可用空间；输入框和放大镜按钮统一高度、边框与配色。
+- v3.14（2026-12-02）：搜索框改为固定桌面宽度；移除 `Filters` 标签并允许筛选 chips 换行。
+- v3.15（2026-12-02）：使用 `/` 聚焦搜索框时始终将光标移到已有文字末尾。
+- v3.16（2026-12-02）：缩小搜索框高度；将已启用筛选移到搜索框下方并缩小字号，移除 `Clear all`。
+- v3.17（2026-12-02）：搜索框桌面宽度由 40rem 略微收至 38rem；存在多个筛选时显示 `Clear all`。
+- v3.18（2026-12-02）：新增 `←` / `→` 循环切换 scope；展开编辑器时显示收起提示，不执行切换。
+- v3.19（2026-12-02）：帮助按钮显示 `h / ?`，更明确地提示可用的帮助快捷键。
+- v3.20（2026-12-02）：帮助按钮改为图标，并新增即时显示的悬浮提示与键盘聚焦提示。
+- v3.21（2026-12-02）：帮助按钮使用键盘符号，更贴近常见快捷键入口的视觉表达。
+- v3.22（2026-12-02）：加大帮助按钮和键盘符号，并增强配色对比度。
+- v3.23（2026-12-02）：帮助按钮恢复中性白底，避免与选中状态混淆。
+- v3.24（2026-12-02）：收紧首页顶部、筛选区与列表、条目间、主栏与侧栏及侧栏模块间距。
+- v3.25（2026-12-02）：缩小列表条目内 tag 芯片的横向间距，保留原纵向间距。
+- v3.26（2026-12-02）：支持多个 tag 的 AND 筛选；条目和详情中的 tag 可切换选中并显示高亮状态。
+- v2.4（2026-12-01）：详情减少与列表卡片的重复信息；个人编辑改为无按钮自动保存；
+  `j/k` 移动高亮时收起详情。
+- v2.3（2026-12-01）：详情统一改为选中行内展开，保留直接收藏、移除和编辑操作；
+  右侧区域预留热门标签/站点。
+- v2.2（2026-12-01）：记录详情改为列表内展开的后续布局决策，并为右侧区域预留
+  热门标签/站点。
+- v2.1（2026-11-30）：按 P0–P5 实现重写并精简；移除分阶段提案历史，未做项
+  与后续优化集中到第 10 节。历史修订见 git。

@@ -118,7 +118,7 @@ commands.onCommand("collect-link")
 POST {origin}/api/json/links/collect-url
   Authorization: Bearer slink_…
   │
-  ├─ 201       → badge ✓（created / already_collected）
+  ├─ 201       → badge ✓（action: created / collected / already_collected）
   ├─ 401       → 清除凭据，提示重新登录
   ├─ 403       → 无提交资格（链接不存在且未开通提交）
   └─ 400       → 链接不可用 / URL 不合法（按 detail 提示）
@@ -323,7 +323,7 @@ Authorization: Bearer slink_…
 |---|---|
 | `url_key` 不存在 | 创建 Link（需要提交资格），随后写入 `UserLink` |
 | `url_key` 存在且 public | 复用 Link，按需写入 `UserLink`（已收藏则跳过） |
-| 已收藏 | 直接成功返回，`already_collected = true` |
+| 已收藏 | 直接成功返回，`action = already_collected` |
 | 存在但 private 且非本人 | 不返回链接内容；`EnsureCollectible` 返回 `"is not available"` |
 | 不存在且无提交资格 | `403` |
 | URL 非法 | `400 invalid_attribute`，`detail` 说明 URL 不合法 |
@@ -339,7 +339,7 @@ Authorization: Bearer slink_…
 {
   "data": {
     "url": "https://example.com/a",
-    "title": "Example"
+    "link": { "title": "Example" }
   }
 }
 ```
@@ -351,19 +351,18 @@ Authorization: Bearer slink_…
   "link_id": "…",
   "url": "https://example.com/a",
   "title": "Example",
-  "created": true,
-  "already_collected": false,
+  "action": "created",
   "user_link": {
     "id": "…",
     "title": "Example",
     "personal_note": null,
-    "favor_at": "2026-11-28T03:22:56Z"
+    "collected_at": "2026-11-28T03:22:56Z"
   }
 }
 ```
 
-- `created`：本次是否创建了 Link
-- `already_collected`：本次调用前是否已有 `UserLink`
+- `action`：本次调用的结果，`created`（新建 Link 并收藏）/ `collected`（复用
+  已有 Link 并新收藏）/ `already_collected`（之前已收藏）
 - 顶层 `title` 是共享标题（`links.title`）；`user_link.title` 是可空的收藏者
   私人标题覆盖（见[收藏功能设计](collect-design.md)第 7 节）；为 `null` 时
   客户端回退使用顶层 `title`
@@ -417,7 +416,7 @@ end
   都要传 actor；只传给 `Ash.create` 时 `SetSubmitter` / `SetLastEditor`
   在 change 里拿不到 actor，会报 `submitter` / `last_editor` required。
 - `title` 在「链接已存在」时忽略；创建时为空则由
-  `Slink.Links.UrlTitle` 从 URL 推导。
+  `Slink.Links.Url.Title.derive/1` 从 URL 推导。
 
 ### 5.7 错误到 UI 的映射
 
@@ -592,7 +591,7 @@ onCommand('collect-link')
 
 细节：
 
-- URL 规范化（去末尾 `/`、去 utm 等）由服务端 `Slink.Links.UrlNormalizer`
+- URL 规范化（去末尾 `/`、去 utm 等）由服务端 `Slink.Links.Url.parse/1`
   统一负责，插件直接提交 `tab.url`。
 - `title` 为空时回退到 `new URL(tab.url).hostname`，截断到 300 字符。
 - 拒绝 `chrome://`、`chrome-extension://`、`file://`、`about:` 等非 http(s)
@@ -604,9 +603,9 @@ onCommand('collect-link')
     不影响结果）
   - 失败：`!`，具体原因在 popup 中展示
 - 收藏结果由响应字段区分，并写入 popup 的「最近一次收藏结果」：
-  - `created: true` → 「已创建并收藏」
-  - `created: false, already_collected: false` → 「已加入收藏」
-  - `already_collected: true` → 「已在收藏中」（仍视为成功）
+  - `action: created` → 「已创建并收藏」
+  - `action: collected` → 「已加入收藏」
+  - `action: already_collected` → 「已在收藏中」（仍视为成功）
 - 不申请 `notifications` 权限，减少权限面；后续如有需要再加。
 
 ### 6.6 popup
@@ -694,7 +693,7 @@ popup 不持有 token：账号状态由 background 通过消息返回
   - `DELETE /session` 只能删除自己的 key
 - JSON API 测试：API key Bearer 收藏；无 API key → 403（策略拒绝）；无效
   API key → 401；链接不存在且 `allow_submit_at` 为空 → 403；首次收藏返回
-  `created=true`，再次收藏返回 `already_collected=true` 且不产生重复
+  `action=created`，再次收藏返回 `action=already_collected` 且不产生重复
   Link / UserLink；private 冲突 → `400 invalid_attribute`
   （`"is not available"`）。
 - 完成后执行 `mix precommit`。

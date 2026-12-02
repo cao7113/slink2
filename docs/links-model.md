@@ -159,7 +159,7 @@ URL 不需要单独存列：`edit` 的 URL 从 `link_id` 关联得到；
 | `user_id` | uuid | |
 | `title` | text，可空 | 收藏者自己的标题覆盖；为空时展示回退到 `links.title` |
 | `personal_note` | text，可空 | 个人备注，纯文本，限制长度（建议 2000） |
-| `favor_at` | utc_datetime | 收藏时间（等于创建时间；保留语义字段） |
+| `collected_at` | utc_datetime | 收藏时间；收藏时写入，导入场景可使用外部时间 |
 | `inserted_at` / `updated_at` | utc_datetime | |
 
 约束：
@@ -173,7 +173,7 @@ UNIQUE (link_id, user_id);
 - 收藏时标题取值：客户端传入 title → 写入 `user_links.title`；未传 → 保持
   NULL。新建 link 时传入的 title 同时用于初始化 `links.title`。
 - 重复收藏不覆盖已有的 `title` / `personal_note`；修改或清空走
-  `update_personal`（清空 title 即恢复使用共享标题）。
+  `update_user_link`（清空 title 即恢复使用共享标题）。
 - 个人私有标签本期不实现，后续可作为独立表或字段加入。
 - 取消收藏是硬删除该行。
 - 链接被硬删除时，`user_links` 一并级联删除（见第 4.1 节权限限制）。
@@ -204,7 +204,9 @@ sites(id, host UNIQUE, name, url, favicon_url, inserted_at, updated_at)
 7. 是否处理 `www.` 前缀需要单独决策（涉及站点归并）。
 8. 百分号编码按 RFC 3986 规范化。
 
-`url` 保存原始输入，`url_key` 只用于唯一约束和查找。
+`url` 保存原始输入（仅去除首尾空白，其余原样保留），`url_key` 只用于唯一约束
+和查找。入口：`Slink.Links.Url.parse/1` 返回 `%Url{raw, key, ...}`，`raw` 写入
+`links.url`，`key` 写入 `links.url_key`。
 
 ## 4. 状态机
 
@@ -289,7 +291,9 @@ B 提交 URL（存在 private 链接 A）
 
 ## 6. 读取与展示
 
-- 公共首页/列表只展示 `public` 链接。
+- 公共首页/列表只展示 `public` 链接；**例外（2026-11-29 评审）**：融合页
+  的「全部」范围对提交者本人展示其自己的 private（他人仍不可见），
+  见 [首页改版](home.md) 5.1。
 - 链接详情对非提交者隐藏 private 行，返回 404。
 - 个人收藏页展示自己的 `user_links`，标题优先使用 `user_links.title`，
   为空时回退到 `links.title`；描述/公共标签来自 `links`。
@@ -304,7 +308,7 @@ B 提交 URL（存在 private 链接 A）
 **Slink.Links.Link**
 
 - `create`（需 actor，校验 `allow_submit_at` 非空）
-- `update_shared`（actor 为提交者或管理员）
+- `update_link`（actor 为提交者或管理员）
 - `change_visibility`（提交者或管理员，private 方向做引用者检查）
 - `delete`（硬删除；权限见 4.1）
 - `read_public` / `read_owned`（读取策略区分）
@@ -312,7 +316,7 @@ B 提交 URL（存在 private 链接 A）
 **Slink.Links.UserLink**
 
 - `collect`（登录用户 + 链接 public，幂等 upsert）
-- `update_personal`（仅 owner，仅 `personal_note`）
+- `update_user_link`（仅 owner，仅 `personal_note`）
 - `uncollect`（仅 owner，硬删除）
 
 **Slink.Links.ChangeRequest**
@@ -386,5 +390,5 @@ B 提交 URL（存在 private 链接 A）
 - [用户认证](auth.md)
 - [管理员与 AshAdmin](admin.md)
 - [网站页面规划](pages.md)
-- [首页与顶部导航（现状）](home.md)
+- [首页改版：链接融合页](home.md)、[顶部导航](navigation.md)
 - 旧项目模型：`_local/slink/lib/slink/links/*`、`_local/slink/lib/slink/user_links.ex`

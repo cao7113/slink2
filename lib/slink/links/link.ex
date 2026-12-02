@@ -22,6 +22,8 @@ defmodule Slink.Links.Link do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAdmin.Resource, AshJsonApi.Resource]
 
+  require Ash.Query
+
   json_api do
     type "link"
 
@@ -50,7 +52,7 @@ defmodule Slink.Links.Link do
     table_filterable_columns [:title, :url, :visibility, :submitter_id]
 
     create_actions [:submit]
-    update_actions [:update_shared, :change_visibility, :set_tags]
+    update_actions [:update_link, :change_visibility, :set_tags]
     destroy_actions [:delete]
   end
 
@@ -84,6 +86,56 @@ defmodule Slink.Links.Link do
       filter expr(submitter_id == ^actor(:id))
     end
 
+    read :read_feed do
+      description """
+      The merged link feed. `scope` narrows the rows the actor may see:
+      `:all` (everything the actor can see), `:collected`, `:uncollected`
+      and `:mine`. Guests always fall back to `:all`.
+      """
+
+      argument :scope, :atom do
+        allow_nil? false
+        default :all
+        constraints one_of: [:all, :collected, :uncollected, :mine]
+      end
+
+      argument :tag, :string do
+        allow_nil? true
+        description "Only links carrying this public tag."
+      end
+
+      argument :tags, {:array, :string} do
+        default []
+        description "Only links carrying all of these public tags."
+      end
+
+      argument :site, :string do
+        allow_nil? true
+        description "Only links on this host."
+      end
+
+      argument :q, :string do
+        allow_nil? true
+        description "Case-insensitive match on title, URL or description."
+      end
+
+      prepare fn query, context ->
+        scope = Ash.Query.get_argument(query, :scope)
+        actor_id = context.actor && context.actor.id
+        tag = Ash.Query.get_argument(query, :tag)
+        tags = Ash.Query.get_argument(query, :tags) || []
+        site = Ash.Query.get_argument(query, :site)
+        q = Ash.Query.get_argument(query, :q)
+
+        query
+        |> scope_filter(actor_id, scope)
+        |> tag_filter(tag)
+        |> tag_filters(tags)
+        |> site_filter(site)
+        |> q_filter(q)
+      end
+    end
+
     create :submit do
       primary? true
       description "Submits a link. Requires submission eligibility or administrator access."
@@ -94,6 +146,16 @@ defmodule Slink.Links.Link do
         default []
       end
 
+      argument :parsed_url, :term do
+        allow_nil? true
+        public? false
+
+        description """
+        Internal: an already parsed `Slink.Links.Url`, passed by
+        `Slink.Links.submit_link/3` so `PrepareUrl` does not normalize twice.
+        """
+      end
+
       change Slink.Links.Changes.PrepareUrl
       change Slink.Links.Changes.DeriveTitle
       change Slink.Links.Changes.SetSubmitter
@@ -101,13 +163,16 @@ defmodule Slink.Links.Link do
       change Slink.Links.Changes.SetTags
     end
 
-    update :update_shared do
-      description "Updates the title and description. Submitter or administrator only."
+    update :update_link do
+      description "Updates the title, description, and tags. Submitter or administrator only."
       require_atomic? false
 
       accept [:title, :desc]
 
+      argument :tag_names, {:array, :string}
+
       change Slink.Links.Changes.SetLastEditor
+      change Slink.Links.Changes.SetTags
     end
 
     update :change_visibility do
@@ -149,7 +214,7 @@ defmodule Slink.Links.Link do
       authorize_if Slink.Links.Checks.CanSubmit
     end
 
-    policy action([:update_shared, :change_visibility, :set_tags]) do
+    policy action([:update_link, :change_visibility, :set_tags]) do
       authorize_if expr(submitter_id == ^actor(:id))
       authorize_if Slink.Admins.Checks.AdminCheck
     end
@@ -244,5 +309,63 @@ defmodule Slink.Links.Link do
 
   identities do
     identity :unique_url_key, [:url_key]
+  end
+
+  # Row visibility already comes from the read policy (public or own private).
+  # `scope` only layers actor-relative collection filters on top of it, so a
+  # guest has no personal layer and every scope degrades to `:all`. The
+  # `exists` subqueries are authorized against `UserLink` as usual, which keeps
+  # other users' collections out of the count (I2).
+  defp tag_filter(query, tag) when tag in [nil, ""], do: query
+
+  defp tag_filter(query, tag) do
+    Ash.Query.filter(query, exists(tags, name == ^tag))
+  end
+
+  defp tag_filters(query, selected_tags) do
+    Enum.reduce(selected_tags, query, fn tag, query ->
+      Ash.Query.filter(query, exists(tags, name == ^tag))
+    end)
+  end
+
+  defp site_filter(query, site) when site in [nil, ""], do: query
+
+  defp site_filter(query, site) do
+    Ash.Query.filter(query, site.host == ^site)
+  end
+
+  defp q_filter(query, q) when q in [nil, ""], do: query
+
+  defp q_filter(query, q) do
+    pattern = "%" <> escape_like(q) <> "%"
+
+    Ash.Query.filter(
+      query,
+      fragment("? ILIKE ?", title, ^pattern) or
+        fragment("? ILIKE ?", url, ^pattern) or
+        fragment("? ILIKE ?", desc, ^pattern)
+    )
+  end
+
+  defp escape_like(value) do
+    value
+    |> String.replace("\\", "\\\\")
+    |> String.replace("%", "\\%")
+    |> String.replace("_", "\\_")
+  end
+
+  defp scope_filter(query, _actor_id, :all), do: query
+  defp scope_filter(query, nil, _scope), do: query
+
+  defp scope_filter(query, actor_id, :collected) do
+    Ash.Query.filter(query, exists(user_links, user_id == ^actor_id))
+  end
+
+  defp scope_filter(query, actor_id, :uncollected) do
+    Ash.Query.filter(query, not exists(user_links, user_id == ^actor_id))
+  end
+
+  defp scope_filter(query, actor_id, :mine) do
+    Ash.Query.filter(query, submitter_id == ^actor_id)
   end
 end

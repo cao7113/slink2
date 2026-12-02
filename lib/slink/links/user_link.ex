@@ -18,12 +18,12 @@ defmodule Slink.Links.UserLink do
   require Ash.Query
 
   admin do
-    table_columns [:user_id, :link_id, :personal_note, :favor_at, :inserted_at]
-    table_sortable_columns [:favor_at, :inserted_at, :updated_at]
+    table_columns [:user_id, :link_id, :personal_note, :collected_at, :inserted_at]
+    table_sortable_columns [:collected_at, :inserted_at, :updated_at]
     table_filterable_columns [:user_id, :link_id]
 
     create_actions [:collect]
-    update_actions [:update_personal]
+    update_actions [:update_user_link]
     destroy_actions [:uncollect]
   end
 
@@ -53,7 +53,7 @@ defmodule Slink.Links.UserLink do
       change Slink.Links.Changes.SetUserLinkOwner
     end
 
-    update :update_personal do
+    update :update_user_link do
       description "Updates the owner's private title and note."
       require_atomic? false
 
@@ -76,7 +76,7 @@ defmodule Slink.Links.UserLink do
       authorize_if actor_present()
     end
 
-    policy action([:update_personal, :uncollect]) do
+    policy action([:update_user_link, :uncollect]) do
       authorize_if expr(user_id == ^actor(:id))
     end
   end
@@ -97,11 +97,11 @@ defmodule Slink.Links.UserLink do
       constraints max_length: 2000
     end
 
-    attribute :favor_at, :utc_datetime_usec do
+    attribute :collected_at, :utc_datetime_usec do
       allow_nil? false
       public? true
       default &DateTime.utc_now/0
-      description "When the link was collected."
+      description "When the link was collected. Imported collections may set an external time."
     end
 
     create_timestamp :inserted_at

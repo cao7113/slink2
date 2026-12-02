@@ -34,7 +34,7 @@ defmodule SlinkWeb.Links.CollectUrlTest do
         )
         |> json_response(201)
 
-      assert body["created"] == true
+      assert body["action"] == "created"
       assert body["title"] == "Structured title"
 
       {:ok, link_id} = Ecto.UUID.cast(body["link_id"])
@@ -48,8 +48,7 @@ defmodule SlinkWeb.Links.CollectUrlTest do
 
       body = json_response(collect(conn, token, url, "Example"), 201)
 
-      assert body["created"] == true
-      assert body["already_collected"] == false
+      assert body["action"] == "created"
       assert body["url"] == url
       assert body["title"] == "Example"
 
@@ -65,12 +64,10 @@ defmodule SlinkWeb.Links.CollectUrlTest do
       url = unique_url()
 
       first = json_response(collect(conn, token, url, "Example"), 201)
-      assert first["created"] == true
-      assert first["already_collected"] == false
+      assert first["action"] == "created"
 
       second = json_response(collect(conn, token, url, "Example"), 201)
-      assert second["created"] == false
-      assert second["already_collected"] == true
+      assert second["action"] == "already_collected"
       assert second["link_id"] == first["link_id"]
 
       link_id = first["link_id"]
@@ -87,8 +84,7 @@ defmodule SlinkWeb.Links.CollectUrlTest do
 
       body = json_response(collect(conn, token, link.url, "Ignored title"), 201)
 
-      assert body["created"] == false
-      assert body["already_collected"] == false
+      assert body["action"] == "collected"
       assert body["link_id"] == link.id
       assert body["title"] == link.title
 
@@ -150,7 +146,10 @@ defmodule SlinkWeb.Links.CollectUrlTest do
         |> post(
           @collect_path,
           Jason.encode!(%{
-            "data" => %{"url" => unique_url(), "title" => "Unauthorized"}
+            "data" => %{
+              "url" => unique_url(),
+              "link" => %{"title" => "Unauthorized"}
+            }
           })
         )
 
@@ -164,7 +163,10 @@ defmodule SlinkWeb.Links.CollectUrlTest do
     |> put_req_header("authorization", "Bearer #{token}")
     |> put_req_header("content-type", "application/vnd.api+json")
     |> put_req_header("accept", "application/vnd.api+json")
-    |> post(@collect_path, Jason.encode!(%{"data" => %{"url" => url, "title" => title}}))
+    |> post(
+      @collect_path,
+      Jason.encode!(%{"data" => %{"url" => url, "link" => %{"title" => title}}})
+    )
   end
 
   defp read_all(resource) do

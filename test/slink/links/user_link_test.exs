@@ -16,7 +16,7 @@ defmodule Slink.Links.UserLinkTest do
     first = Fixtures.collect_fixture(bob, link)
     assert first.user_id == bob.id
     assert first.link_id == link.id
-    assert %DateTime{} = first.favor_at
+    assert %DateTime{} = first.collected_at
 
     second = Fixtures.collect_fixture(bob, link)
     assert second.id == first.id
@@ -95,21 +95,21 @@ defmodule Slink.Links.UserLinkTest do
     assert {:ok, nil} = UserLink.fetch(alice, link.id)
   end
 
-  test "update_personal accepts a title override" do
+  test "update_user_link accepts a title override" do
     alice = Fixtures.eligible_user_fixture("alice-title-update@example.com")
     link = Fixtures.link_fixture(alice)
     collection = Fixtures.collect_fixture(alice, link)
 
     assert {:ok, updated} =
              collection
-             |> Ash.Changeset.for_update(:update_personal, %{title: "Renamed"}, actor: alice)
+             |> Ash.Changeset.for_update(:update_user_link, %{title: "Renamed"}, actor: alice)
              |> Ash.update(domain: Slink.Links, actor: alice, authorize?: true)
 
     assert updated.title == "Renamed"
 
     assert {:ok, cleared} =
              updated
-             |> Ash.Changeset.for_update(:update_personal, %{title: nil}, actor: alice)
+             |> Ash.Changeset.for_update(:update_user_link, %{title: nil}, actor: alice)
              |> Ash.update(domain: Slink.Links, actor: alice, authorize?: true)
 
     assert cleared.title == nil
@@ -154,7 +154,7 @@ defmodule Slink.Links.UserLinkTest do
     assert {:ok, updated} =
              collection
              |> Ash.Changeset.for_update(
-               :update_personal,
+               :update_user_link,
                %{personal_note: "Read this later"},
                actor: bob
              )
@@ -165,7 +165,7 @@ defmodule Slink.Links.UserLinkTest do
     assert {:error, _error} =
              collection
              |> Ash.Changeset.for_update(
-               :update_personal,
+               :update_user_link,
                %{personal_note: "Hijacked"},
                actor: alice
              )

@@ -286,16 +286,16 @@ describe('shortcut collection', () => {
     let request;
 
     fetchHandler = async (url, options) => {
-      expect(url.pathname).toBe('/api/json/links/collect');
+      expect(url.pathname).toBe('/api/json/links/collect-url');
       expect(options.method).toBe('POST');
       request = JSON.parse(options.body);
-      return jsonResponse({ link_id: 'link-1', created: true, already_collected: false }, 201);
+      return jsonResponse({ link_id: 'link-1', action: 'created' }, 201);
     };
 
     await commandListener('collect-link');
 
     expect(request).toEqual({
-      data: { url: 'https://example.com/a', title: 'Example' },
+      data: { url: 'https://example.com/a', link: { title: 'Example' } },
     });
     expect(badge.text).toBe('✓');
     expect(sessionStorage.lastCollectResult).toMatchObject({
@@ -380,7 +380,7 @@ describe('shortcut collection', () => {
   test('records repeated collections as success', async () => {
     storage[`credentials:${origins.development}`] = credentials('dev');
     fetchHandler = async () =>
-      jsonResponse({ link_id: 'link-1', created: false, already_collected: true }, 201);
+      jsonResponse({ link_id: 'link-1', action: 'already_collected' }, 201);
 
     await commandListener('collect-link');
 

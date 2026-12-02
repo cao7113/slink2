@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rm lib/slink/links/url_title.ex; *)",
+      "Bash(mkdir -p test/slink/links/url)",
+      "Bash(rm test/slink/links/url_title_test.exs)",
+      "Bash(mix compile *)",
+      "Bash(mix ash.codegen --check)",
+      "Bash(bun test *)",
+      "Bash(bun run *)",
+      "Bash(mix ecto.gen.migration add_feed_indexes)"
+    ],
+    "additionalDirectories": [
+      "/Users/rj/dev/elab/slink2/lib/slink/links"
+    ]
+  }
+}

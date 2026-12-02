@@ -6,6 +6,15 @@ defmodule SlinkWeb.Router do
   import AshAdmin.Router
   import AshAuthentication.Plug.Helpers
 
+  # The `/` list view is versioned by config: switching implementations is a
+  # deploy-time change, so an old module can be kept for rollback. See
+  # docs/home.md section 3.2.
+  @link_list_live Application.compile_env(
+                    :slink,
+                    :link_list_live,
+                    SlinkWeb.Links.DefaultLive
+                  )
+
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -50,13 +59,19 @@ defmodule SlinkWeb.Router do
     end
   end
 
-  scope "/", SlinkWeb do
+  # No scope alias here: `@link_list_live` is already a fully-qualified module
+  # and the scope alias would otherwise prefix it again.
+  scope "/" do
     pipe_through :browser
 
     ash_authentication_live_session :home_routes,
       on_mount: [{SlinkWeb.Auth.LiveUserAuth, :live_user_optional}] do
-      live "/", HomeLive, :index
+      live "/", @link_list_live, :index
     end
+  end
+
+  scope "/", SlinkWeb do
+    pipe_through :browser
 
     get "/pages", PageController, :pages
     get "/pages/landing", PageController, :landing

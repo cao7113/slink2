@@ -9,9 +9,29 @@
 
 类似 Hacker News、Reddit 等书签/链接聚合类产品
 
+## Todo
+
+插件流程优化
+- 收藏成功后，页面背景高亮 3s？
+- 已收藏弹窗，允许修改title 或 note（插件中心中允许控制本地开关）
+
+专题（如英语学习，AI 研究，区块链研究）
+- 设计
+
+用户公开主页，供他人参考查看（其实是按用户维度筛选）
+- submitted
+- collected
+
 ## 技术栈：
 
 - phoenix1.8 + ash + ash_admin + ash_authentication
+
+## Home links main page
+
+tags list
+- 右侧 hot/latest tags 列表
+sites list
+- todo
 
 ## 认证 & Admin
 
@@ -38,7 +58,7 @@ user_links
 - {link_id, user_id}
 - private_note  # 个人备注
 - title # 私有标题
-- favor_at # 收藏时间
+- collected_at # 收藏时间
 - tags # 私有tag
 
 tags
@@ -66,11 +86,5 @@ Next steps:
 
 目前已配置了ash_json_api 和 user的 api_key strategy，请仿照 eim (代码在_local/eim，插件在_local/eim/extension)
 基于 wxt 构建一个网址收藏插件slink-collector，popup包括 Authx 登录，配置是否启动 网址收藏 开关，链接后端 api 的基准地址（开发是 http://localhost:4004，本地生产是https://slink2.s，正式生产slink2.fly.dev)，支持根据某个快捷键创建链接，自动填充当前网页 title 和 url等；popup中最好有开关 选择是否 在触发收藏快捷键时弹出表单让输入 tag或修改 title 等，可放在后边做，先梳理下技术方案 
-
-## 分阶段执行计划
-
-- 搭建用户认证，模式上可以完全照搬 eim现有实现 
-- 搭建admin管理，同样参考 eim，包括dev.admin task，lib/*_web/auth/
-- 搭建个简单的首页，特别是顶部导航，参考 eim 模式
 
 ## 竞品

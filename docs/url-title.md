@@ -31,7 +31,7 @@ host，再回退到原始 URL。
 
 ## 3. 模块与 API
 
-新增 `Slink.Links.UrlTitle`（[lib/slink/links/url_title.ex](../lib/slink/links/url_title.ex)）：
+新增 `Slink.Links.Url.Title`（[lib/slink/links/url/title.ex](../lib/slink/links/url/title.ex)）：
 
 ```elixir
 @spec derive(String.t()) :: String.t()
@@ -43,14 +43,15 @@ def derive(url)
 - **永不返回 `nil` 或空串**，结果截断到 300 字符（与 `links.title` 的
   `max_length: 300` 一致）
 - 纯函数，不发网络请求
-- 内部复用 `Slink.Links.UrlNormalizer.normalize/1`，从而复用同一套 host
-  规范化（小写、去 `www.`、默认端口、IPv6 方括号），不重复实现
+- **独立于 URL 身份规则**：只接收普通 URL 字符串，不依赖
+  `Slink.Links.Url` / `Normalizer`；host 展示规则（小写、去 `www.`、保留非默认
+  端口）为本模块私有，仅用于展示，不参与判重
 
 ```elixir
 def derive(url) do
-  case UrlNormalizer.normalize(url) do
-    {:ok, %{url: stored_url, host: host}} ->
-      path_title(stored_url) || host
+  case Url.parse(url) do
+    {:ok, %Url{raw: raw_url, host: host}} ->
+      path_title(raw_url) || host
 
     {:error, _reason} ->
       url
@@ -60,13 +61,13 @@ def derive(url) do
 end
 ```
 
-`stored_url` 是规范化后的存储 URL（已去末尾 `/`），`host` 已按站点语义处理。
+`raw` 是展示用的 URL 原文，`host` 已按站点语义处理。
 
 ## 4. 标题生成规则
 
 按顺序执行：
 
-1. `UrlNormalizer.normalize/1` 失败（非 http(s)、无法解析、空串）→ 原始 URL
+1. `Url.parse/1` 失败（非 http(s)、无法解析、空串）→ 原始 URL
 2. 取 path（`nil` / `/` 视为空），按 `/` 切成 segment，丢弃空段
 3. 对每个 segment 百分号解码（`URI.decode/1`，兼容中文与其他 UTF-8）
 4. 每个 segment 若以常用扩展名结尾，去掉扩展名
@@ -120,7 +121,7 @@ end
 def change(changeset, _opts, _context) do
   if blank?(Ash.Changeset.get_attribute(changeset, :title)) do
     url = Ash.Changeset.get_attribute(changeset, :url)
-    Ash.Changeset.force_change_attribute(changeset, :title, UrlTitle.derive(url))
+    Ash.Changeset.force_change_attribute(changeset, :title, Url.Title.derive(url))
   else
     changeset
   end
@@ -168,7 +169,7 @@ change Slink.Links.Changes.DeriveTitle
 
 ## 7. 测试计划
 
-### 单元测试 `test/slink/links/url_title_test.exs`
+### 单元测试 `test/slink/links/url/title_test.exs`
 
 覆盖第 4 节示例表，外加：
 
@@ -201,10 +202,10 @@ change Slink.Links.Changes.DeriveTitle
 
 | 文件 | 类型 | 说明 |
 |---|---|---|
-| `lib/slink/links/url_title.ex` | 新增 | 标题推导模块 |
+| `lib/slink/links/url/title.ex` | 新增 | 标题推导模块 |
 | `lib/slink/links/changes/derive_title.ex` | 新增 | Ash change |
 | `lib/slink/links/link.ex` | 修改 | `:create` 挂 change；`collect_from_url` 的 `title` 参数放宽 |
-| `test/slink/links/url_title_test.exs` | 新增 | 单元测试 |
+| `test/slink/links/url/title_test.exs` | 新增 | 单元测试 |
 | `test/slink/links/link_test.exs` | 修改 | 集成测试 |
 | `docs/README.md` | 修改 | 索引增加本文档 |
 
@@ -212,7 +213,7 @@ change Slink.Links.Changes.DeriveTitle
 
 按第 9 节完成，`mix precommit` 通过（100 个测试）。
 
-- 单元测试：[url_title_test.exs](../test/slink/links/url_title_test.exs)（12 个）
+- 单元测试：[url/title_test.exs](../test/slink/links/url/title_test.exs)（12 个）
 - 集成测试：[link_test.exs](../test/slink/links/link_test.exs)（新增 4 个，
   覆盖 `:create` 无标题 / 空白标题 / 保留自定义标题，以及 `collect_from_url`
   省略 `title`）

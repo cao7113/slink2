@@ -192,16 +192,16 @@ defmodule Slink.Links.LinkTest do
       link = Fixtures.link_fixture(alice)
 
       assert {:error, _error} =
-               update_link(link, :update_shared, %{title: "Hijacked"}, bob)
+               update_link(link, :update_link, %{title: "Hijacked"}, bob)
 
       assert {:ok, updated} =
-               update_link(link, :update_shared, %{title: "Updated"}, alice)
+               update_link(link, :update_link, %{title: "Updated"}, alice)
 
       assert updated.title == "Updated"
       assert updated.last_editor_id == alice.id
 
       assert {:ok, admin_updated} =
-               update_link(link, :update_shared, %{title: "Admin edit"}, admin)
+               update_link(link, :update_link, %{title: "Admin edit"}, admin)
 
       assert admin_updated.last_editor_id == admin.id
     end
