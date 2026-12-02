@@ -15,6 +15,7 @@ defmodule SlinkWeb.Links.DefaultLive do
   alias Slink.Links
   alias Slink.Links.Queries.Feed
   alias Slink.Links.Queries.FeedItem
+  alias Slink.Links.Queries.Sidebar
   alias Slink.Links.UserLink
 
   @page_size 24
@@ -36,6 +37,12 @@ defmodule SlinkWeb.Links.DefaultLive do
      |> assign(:panel_in_list?, false)
      |> assign(:pending_uncollect, nil)
      |> assign(:tags, [])
+     |> assign(:tag_summaries, %{hot: [], latest: []})
+     |> assign(:tag_tab, :hot)
+     |> assign(:tag_load_error?, false)
+     |> assign(:site_summaries, %{hot: [], latest: []})
+     |> assign(:site_tab, :hot)
+     |> assign(:site_load_error?, false)
      |> assign(:site, nil)
      |> assign(:q, nil)
      |> assign(:filters, empty_filters())
@@ -45,7 +52,8 @@ defmodule SlinkWeb.Links.DefaultLive do
      |> assign(:personal_save_state, :idle)
      |> assign(:tag_name, "")
      |> stream_configure(:links, dom_id: &"link-#{&1.id}")
-     |> stream(:links, [])}
+     |> stream(:links, [])
+     |> load_sidebar_summaries()}
   end
 
   @impl true
@@ -118,6 +126,32 @@ defmodule SlinkWeb.Links.DefaultLive do
         log_failure("load more links", error)
         {:noreply, assign(socket, :load_error?, true)}
     end
+  end
+
+  def handle_event("select-tag-tab", %{"tab" => "hot"}, socket) do
+    {:noreply, assign(socket, :tag_tab, :hot)}
+  end
+
+  def handle_event("select-tag-tab", %{"tab" => "latest"}, socket) do
+    {:noreply, assign(socket, :tag_tab, :latest)}
+  end
+
+  def handle_event("select-tag-tab", _params, socket) do
+    Logger.warning("DefaultLive ignored an invalid tag sidebar tab")
+    {:noreply, socket}
+  end
+
+  def handle_event("select-site-tab", %{"tab" => "hot"}, socket) do
+    {:noreply, assign(socket, :site_tab, :hot)}
+  end
+
+  def handle_event("select-site-tab", %{"tab" => "latest"}, socket) do
+    {:noreply, assign(socket, :site_tab, :latest)}
+  end
+
+  def handle_event("select-site-tab", _params, socket) do
+    Logger.warning("DefaultLive ignored an invalid site sidebar tab")
+    {:noreply, socket}
   end
 
   def handle_event("collect", %{"id" => link_id}, socket) do
@@ -397,6 +431,7 @@ defmodule SlinkWeb.Links.DefaultLive do
         |> assign(:tag_name, "")
         |> refresh_item(user, item.id)
         |> clear_flash(:error)
+        |> load_sidebar_summaries()
 
       {:error, error} ->
         log_failure("update link tags", error)
@@ -712,6 +747,24 @@ defmodule SlinkWeb.Links.DefaultLive do
     Logger.error("DefaultLive failed to #{action}: #{inspect(error)}")
   end
 
+  defp load_sidebar_summaries(socket) do
+    case Sidebar.list(socket.assigns.current_user) do
+      {:ok, %{tags: tag_summaries, sites: site_summaries}} ->
+        socket
+        |> assign(:tag_summaries, tag_summaries)
+        |> assign(:tag_load_error?, false)
+        |> assign(:site_summaries, site_summaries)
+        |> assign(:site_load_error?, false)
+
+      {:error, error} ->
+        log_failure("load sidebar summaries", error)
+
+        socket
+        |> assign(:tag_load_error?, true)
+        |> assign(:site_load_error?, true)
+    end
+  end
+
   defp available_scopes(nil), do: [:all]
   defp available_scopes(_user), do: [:all, :collected, :uncollected, :mine]
 
@@ -774,6 +827,17 @@ defmodule SlinkWeb.Links.DefaultLive do
 
   defp tag_selected?(tags, tag) do
     Enum.any?(tags, &(String.downcase(&1) == String.downcase(to_string(tag))))
+  end
+
+  defp toggle_site_filter(filters, host) do
+    site =
+      if filters.site && String.downcase(filters.site) == String.downcase(host) do
+        nil
+      else
+        host
+      end
+
+    Map.put(filters, :site, site)
   end
 
   defp search_form(q), do: to_form(%{"q" => q || ""}, as: :search)
@@ -1781,10 +1845,95 @@ defmodule SlinkWeb.Links.DefaultLive do
               class="rounded-2xl border border-slate-200/80 bg-white p-5"
               aria-labelledby="home-tags-title"
             >
-              <h2 id="home-tags-title" class="text-sm font-semibold text-slate-950">Tags</h2>
-              <p class="mt-2 text-sm leading-6 text-slate-500">
-                Tag browsing will appear here.
+              <div class="flex items-center justify-between gap-3">
+                <h2 id="home-tags-title" class="text-sm font-semibold text-slate-950">Tags</h2>
+                <div
+                  id="home-tags-tabs"
+                  class="inline-flex rounded-lg bg-slate-100 p-1"
+                  role="group"
+                  aria-label="Tag views"
+                >
+                  <button
+                    id="home-tags-tab-hot"
+                    type="button"
+                    phx-click="select-tag-tab"
+                    phx-value-tab="hot"
+                    aria-pressed={to_string(@tag_tab == :hot)}
+                    class={[
+                      "rounded-md px-2.5 py-1 text-xs font-semibold transition",
+                      if(@tag_tab == :hot,
+                        do: "bg-white text-slate-950 shadow-sm",
+                        else: "text-slate-500 hover:text-slate-800"
+                      )
+                    ]}
+                  >
+                    Hot
+                  </button>
+                  <button
+                    id="home-tags-tab-latest"
+                    type="button"
+                    phx-click="select-tag-tab"
+                    phx-value-tab="latest"
+                    aria-pressed={to_string(@tag_tab == :latest)}
+                    class={[
+                      "rounded-md px-2.5 py-1 text-xs font-semibold transition",
+                      if(@tag_tab == :latest,
+                        do: "bg-white text-slate-950 shadow-sm",
+                        else: "text-slate-500 hover:text-slate-800"
+                      )
+                    ]}
+                  >
+                    Latest
+                  </button>
+                </div>
+              </div>
+
+              <p :if={@tag_load_error?} id="home-tags-error" class="mt-3 text-sm text-rose-700">
+                Could not load tags.
               </p>
+              <p
+                :if={!@tag_load_error? and @tag_summaries[@tag_tab] == []}
+                id="home-tags-empty"
+                class="mt-3 text-sm leading-6 text-slate-500"
+              >
+                No tags yet.
+              </p>
+              <ul
+                :if={!@tag_load_error? and @tag_summaries[@tag_tab] != []}
+                id="home-tag-list"
+                class="mt-3 space-y-1"
+              >
+                <li
+                  :for={tag <- @tag_summaries[@tag_tab]}
+                  id={"home-tag-#{tag.id}"}
+                >
+                  <.link
+                    id={"home-tag-link-#{tag.id}"}
+                    patch={feed_path(@scope, @sort, toggle_tag_filter(@filters, tag.name))}
+                    aria-label={
+                      if(tag_selected?(@tags, tag.name),
+                        do: "Remove tag filter #{tag.name}",
+                        else: "Filter by tag #{tag.name}"
+                      )
+                    }
+                    aria-description={"#{tag.link_count} links"}
+                    aria-current={if(tag_selected?(@tags, tag.name), do: "true", else: nil)}
+                    data-selected={to_string(tag_selected?(@tags, tag.name))}
+                    class={[
+                      "flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-sm transition",
+                      if(tag_selected?(@tags, tag.name),
+                        do: "bg-indigo-50 text-indigo-800",
+                        else: "text-slate-700 hover:bg-slate-50 hover:text-indigo-700"
+                      )
+                    ]}
+                  >
+                    <span class="min-w-0 truncate font-medium">{tag.name}</span>
+                    <span class="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                      {tag.link_count}
+                    </span>
+                  </.link>
+                </li>
+              </ul>
             </section>
 
             <section
@@ -1792,12 +1941,94 @@ defmodule SlinkWeb.Links.DefaultLive do
               class="rounded-2xl border border-slate-200/80 bg-white p-5"
               aria-labelledby="home-popular-sites-title"
             >
-              <h2 id="home-popular-sites-title" class="text-sm font-semibold text-slate-950">
-                Popular sites
-              </h2>
-              <p class="mt-2 text-sm leading-6 text-slate-500">
-                Popular sites will appear here.
+              <div class="flex items-center justify-between gap-3">
+                <h2 id="home-popular-sites-title" class="text-sm font-semibold text-slate-950">
+                  Sites
+                </h2>
+                <div
+                  id="home-sites-tabs"
+                  class="inline-flex rounded-lg bg-slate-100 p-1"
+                  role="group"
+                  aria-label="Site views"
+                >
+                  <button
+                    id="home-sites-tab-hot"
+                    type="button"
+                    phx-click="select-site-tab"
+                    phx-value-tab="hot"
+                    aria-pressed={to_string(@site_tab == :hot)}
+                    class={[
+                      "rounded-md px-2.5 py-1 text-xs font-semibold transition",
+                      if(@site_tab == :hot,
+                        do: "bg-white text-slate-950 shadow-sm",
+                        else: "text-slate-500 hover:text-slate-800"
+                      )
+                    ]}
+                  >
+                    Hot
+                  </button>
+                  <button
+                    id="home-sites-tab-latest"
+                    type="button"
+                    phx-click="select-site-tab"
+                    phx-value-tab="latest"
+                    aria-pressed={to_string(@site_tab == :latest)}
+                    class={[
+                      "rounded-md px-2.5 py-1 text-xs font-semibold transition",
+                      if(@site_tab == :latest,
+                        do: "bg-white text-slate-950 shadow-sm",
+                        else: "text-slate-500 hover:text-slate-800"
+                      )
+                    ]}
+                  >
+                    Latest
+                  </button>
+                </div>
+              </div>
+
+              <p :if={@site_load_error?} id="home-sites-error" class="mt-3 text-sm text-rose-700">
+                Could not load sites.
               </p>
+              <p
+                :if={!@site_load_error? and @site_summaries[@site_tab] == []}
+                id="home-sites-empty"
+                class="mt-3 text-sm leading-6 text-slate-500"
+              >
+                No sites yet.
+              </p>
+              <ul
+                :if={!@site_load_error? and @site_summaries[@site_tab] != []}
+                id="home-site-list"
+                class="mt-3 space-y-1"
+              >
+                <li :for={site <- @site_summaries[@site_tab]} id={"home-site-#{site.id}"}>
+                  <.link
+                    id={"home-site-link-#{site.id}"}
+                    patch={feed_path(@scope, @sort, toggle_site_filter(@filters, site.host))}
+                    aria-label={
+                      if(@site == site.host,
+                        do: "Clear site filter #{site.host}",
+                        else: "Filter by site #{site.host}"
+                      )
+                    }
+                    aria-description={"#{site.link_count} links"}
+                    aria-current={if(@site == site.host, do: "true", else: nil)}
+                    data-selected={to_string(@site == site.host)}
+                    class={[
+                      "flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-sm transition",
+                      if(@site == site.host,
+                        do: "bg-indigo-50 text-indigo-800",
+                        else: "text-slate-700 hover:bg-slate-50 hover:text-indigo-700"
+                      )
+                    ]}
+                  >
+                    <span class="min-w-0 truncate font-medium">{site.host}</span>
+                    <span class="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                      {site.link_count}
+                    </span>
+                  </.link>
+                </li>
+              </ul>
             </section>
           </aside>
         </div>

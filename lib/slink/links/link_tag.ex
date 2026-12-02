@@ -14,7 +14,7 @@ defmodule Slink.Links.LinkTag do
     extensions: [AshAdmin.Resource]
 
   admin do
-    table_columns [:link_id, :tag_id]
+    table_columns [:link_id, :tag_id, :inserted_at]
     table_filterable_columns [:link_id, :tag_id]
   end
 
@@ -55,6 +55,7 @@ defmodule Slink.Links.LinkTag do
 
   attributes do
     uuid_primary_key :id
+    create_timestamp :inserted_at
   end
 
   relationships do

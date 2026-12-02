@@ -296,6 +296,11 @@ defmodule Slink.Links.Link do
       attribute_writable? false
     end
 
+    has_many :link_tags, Slink.Links.LinkTag do
+      destination_attribute :link_id
+      public? false
+    end
+
     many_to_many :tags, Slink.Links.Tag do
       through Slink.Links.LinkTag
       source_attribute_on_join_resource :link_id

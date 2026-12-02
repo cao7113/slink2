@@ -59,6 +59,8 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       {:ok, view, _html} = live(conn, ~p"/")
 
       assert has_element?(view, "#home-empty")
+      assert has_element?(view, "#home-tags-empty")
+      assert has_element?(view, "#home-sites-empty")
       refute has_element?(view, "#home-load-more")
     end
 
@@ -974,6 +976,86 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert has_element?(view, "#link-#{tagged.id}")
       assert has_element?(view, "#home-filter-site")
       refute has_element?(view, "#home-filter-tag")
+    end
+
+    test "sidebar tag tabs switch and tag filters preserve existing URL filters", %{
+      conn: conn
+    } do
+      author = Fixtures.eligible_user_fixture("default-sidebar-tags-author@example.com")
+
+      _link =
+        Fixtures.tagged_link_fixture(author, ["Existing", "Sidebar"], %{
+          title: "Sidebar source"
+        })
+
+      {:ok, view, _html} =
+        live(conn, ~p"/?#{[tag: "Existing", site: "example.com", q: "no-match"]}")
+
+      assert has_element?(view, ~s|#home-tags-tab-hot[aria-pressed="true"]|)
+      assert has_element?(view, ~s|#home-tag-list a[aria-label="Filter by tag Sidebar"]|)
+      assert has_element?(view, "#home-empty", "No matching links")
+
+      view |> element("#home-tags-tab-latest") |> render_click()
+      assert has_element?(view, ~s|#home-tags-tab-latest[aria-pressed="true"]|)
+      assert has_element?(view, ~s|#home-tags-tab-hot[aria-pressed="false"]|)
+
+      view
+      |> element(~s|#home-tag-list a[aria-label="Filter by tag Sidebar"]|)
+      |> render_click()
+
+      assert_patch(
+        view,
+        ~p"/?#{[tag: ["Existing", "Sidebar"], site: "example.com", q: "no-match"]}"
+      )
+
+      assert has_element?(
+               view,
+               ~s|#home-tag-list a[aria-label="Remove tag filter Sidebar"][data-selected="true"]|
+             )
+
+      view
+      |> element(~s|#home-tag-list a[aria-label="Remove tag filter Sidebar"]|)
+      |> render_click()
+
+      assert_patch(view, ~p"/?#{[tag: "Existing", site: "example.com", q: "no-match"]}")
+    end
+
+    test "sidebar site tabs filter by host and preserve other filters", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-sidebar-sites-author@example.com")
+
+      _link =
+        Fixtures.tagged_link_fixture(author, ["Existing"], %{
+          title: "Site sidebar source",
+          url: "https://github.com/example/sidebar-#{System.unique_integer([:positive])}"
+        })
+
+      {:ok, view, _html} =
+        live(conn, ~p"/?#{[tag: "Existing", q: "no-match"]}")
+
+      assert has_element?(view, ~s|#home-sites-tab-hot[aria-pressed="true"]|)
+      assert has_element?(view, ~s|#home-site-list a[aria-label="Filter by site github.com"]|)
+      assert has_element?(view, "#home-empty", "No matching links")
+
+      view |> element("#home-sites-tab-latest") |> render_click()
+      assert has_element?(view, ~s|#home-sites-tab-latest[aria-pressed="true"]|)
+      assert has_element?(view, ~s|#home-sites-tab-hot[aria-pressed="false"]|)
+
+      view
+      |> element(~s|#home-site-list a[aria-label="Filter by site github.com"]|)
+      |> render_click()
+
+      assert_patch(view, ~p"/?#{[tag: "Existing", site: "github.com", q: "no-match"]}")
+
+      assert has_element?(
+               view,
+               ~s|#home-site-list a[aria-label="Clear site filter github.com"][data-selected="true"]|
+             )
+
+      view
+      |> element(~s|#home-site-list a[aria-label="Clear site filter github.com"]|)
+      |> render_click()
+
+      assert_patch(view, ~p"/?#{[tag: "Existing", q: "no-match"]}")
     end
 
     test "tag chips select multiple filters, highlight selected tags, and toggle them off", %{
