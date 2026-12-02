@@ -89,14 +89,14 @@ defmodule Slink.Links.Link do
     read :read_feed do
       description """
       The merged link feed. `scope` narrows the rows the actor may see:
-      `:all` (everything the actor can see), `:collected`, `:uncollected`
-      and `:mine`. Guests always fall back to `:all`.
+      `:all` (everything the actor can see), `:collected`, `:uncollected`,
+      `:pinned` and `:mine`. Guests always fall back to `:all`.
       """
 
       argument :scope, :atom do
         allow_nil? false
         default :all
-        constraints one_of: [:all, :collected, :uncollected, :mine]
+        constraints one_of: [:all, :collected, :uncollected, :pinned, :mine]
       end
 
       argument :tag, :string do
@@ -363,11 +363,18 @@ defmodule Slink.Links.Link do
   defp scope_filter(query, nil, _scope), do: query
 
   defp scope_filter(query, actor_id, :collected) do
-    Ash.Query.filter(query, exists(user_links, user_id == ^actor_id))
+    Ash.Query.filter(query, exists(user_links, user_id == ^actor_id and not is_nil(collected_at)))
   end
 
   defp scope_filter(query, actor_id, :uncollected) do
-    Ash.Query.filter(query, not exists(user_links, user_id == ^actor_id))
+    Ash.Query.filter(
+      query,
+      not exists(user_links, user_id == ^actor_id and not is_nil(collected_at))
+    )
+  end
+
+  defp scope_filter(query, actor_id, :pinned) do
+    Ash.Query.filter(query, exists(user_links, user_id == ^actor_id and not is_nil(pinned_at)))
   end
 
   defp scope_filter(query, actor_id, :mine) do

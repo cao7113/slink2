@@ -1,6 +1,7 @@
 defmodule Slink.Links.Changes.EnsureCollectible do
   @moduledoc """
-  Only public links, or the submitter's own private link, may be collected.
+  Only public links, or the submitter's own private link, may receive personal
+  UserLink state.
 
   Private links are invisible to everyone except the submitter, so a collect
   request from anyone else must not reveal whether the row exists. Missing

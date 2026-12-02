@@ -80,8 +80,13 @@ defmodule Slink.Links.Commands.CollectUrl do
           {:ok, result(link, user_link, action)}
         end
 
-      {:ok, user_link} ->
+      {:ok, %Slink.Links.UserLink{collected_at: %DateTime{}} = user_link} ->
         {:ok, result(link, user_link, :already_collected)}
+
+      {:ok, _personal_link} ->
+        with {:ok, user_link} <- Links.collect_link(actor, link.id, user_link_opts(opts)) do
+          {:ok, result(link, user_link, :collected)}
+        end
 
       {:error, error} ->
         {:error, error}

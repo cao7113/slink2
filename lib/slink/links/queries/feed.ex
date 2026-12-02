@@ -27,16 +27,18 @@ defmodule Slink.Links.Queries.Feed do
 
   @default_page_size 24
   @max_q_length 100
-  @scopes [:all, :collected, :uncollected, :mine]
+  @scopes [:all, :collected, :uncollected, :pinned, :mine]
   @scope_names %{
     "all" => :all,
     "collected" => :collected,
     "uncollected" => :uncollected,
+    "pinned" => :pinned,
     "mine" => :mine
   }
   @sort_names %{
     "updated" => :updated,
     "collected" => :collected,
+    "pinned" => :pinned,
     "submitted" => :submitted
   }
 
@@ -81,8 +83,9 @@ defmodule Slink.Links.Queries.Feed do
   `params` accepts `:scope`, `:sort`, `:page`, `:tag` (a string or list),
   `:tags`, `:site` and `:q` (atom or string keys; unknown values fall back to
   the scope defaults). All selected tags must match. `:sort` is
-  `:updated` (default), `:collected` (only valid with `:collected`) or
-  `:submitted` (default for `:mine`). `:tag` matches a public tag name,
+  `:updated` (default), `:collected` (only valid with `:collected`),
+  `:pinned` (only valid with `:pinned`) or `:submitted` (default for `:mine`).
+  `:tag` matches a public tag name,
   `:site` matches a host, and `:q` is a case-insensitive match on title, URL
   or description. `opts` accepts `:page_size`.
 
@@ -98,6 +101,7 @@ defmodule Slink.Links.Queries.Feed do
 
     case scope do
       :collected -> read_collected_page(actor, sort, tags, site, q, page, page_size)
+      :pinned -> read_pinned_page(actor, sort, tags, site, q, page, page_size)
       _scope -> read_links_page(actor, scope, sort, tags, site, q, page, page_size)
     end
   end
@@ -149,6 +153,21 @@ defmodule Slink.Links.Queries.Feed do
     query =
       UserLink
       |> Ash.Query.filter(user_id == ^actor.id)
+      |> Ash.Query.filter(not is_nil(collected_at))
+      |> filter_collected(tags, site, q)
+      |> Ash.Query.load(link: [:site, :tags])
+      |> Ash.Query.sort(user_link_sort_keys(sort))
+
+    with {:ok, user_links, more?} <- read_page(query, actor, page, page_size) do
+      {:ok, Enum.map(user_links, &FeedItem.from_user_link(&1, actor, sort)), more?}
+    end
+  end
+
+  defp read_pinned_page(actor, sort, tags, site, q, page, page_size) do
+    query =
+      UserLink
+      |> Ash.Query.filter(user_id == ^actor.id)
+      |> Ash.Query.filter(not is_nil(pinned_at))
       |> filter_collected(tags, site, q)
       |> Ash.Query.load(link: [:site, :tags])
       |> Ash.Query.sort(user_link_sort_keys(sort))
@@ -185,6 +204,7 @@ defmodule Slink.Links.Queries.Feed do
   defp link_sort_keys(_sort), do: link_sort_keys(:updated)
 
   defp user_link_sort_keys(:collected), do: [collected_at: :desc, id: :desc]
+  defp user_link_sort_keys(:pinned), do: [pinned_at: :desc, id: :desc]
   defp user_link_sort_keys(:updated), do: [{"link.updated_at", :desc}, {"link.id", :desc}]
   defp user_link_sort_keys(:submitted), do: [{"link.inserted_at", :desc}, {"link.id", :desc}]
 
@@ -289,16 +309,18 @@ defmodule Slink.Links.Queries.Feed do
   defp normalize_sort(sort, scope) do
     case coerce_sort(sort) do
       :collected when scope == :collected -> :collected
+      :pinned when scope == :pinned -> :pinned
       sort when sort in [:updated, :submitted] -> sort
       _invalid_or_unavailable -> default_sort(scope)
     end
   end
 
-  defp coerce_sort(sort) when sort in [:updated, :collected, :submitted], do: sort
+  defp coerce_sort(sort) when sort in [:updated, :collected, :pinned, :submitted], do: sort
   defp coerce_sort(sort) when is_binary(sort), do: Map.get(@sort_names, sort)
   defp coerce_sort(_sort), do: nil
 
   defp default_sort(:collected), do: :collected
+  defp default_sort(:pinned), do: :pinned
   defp default_sort(:mine), do: :submitted
   defp default_sort(_scope), do: :updated
 

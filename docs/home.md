@@ -1,6 +1,6 @@
 # 首页：融合链接页（现状与布局决策）
 
-> 状态：v3.28（2026-12-02），P0–P5、列表展开体验及右侧 Tags / Sites 初版已实现。本文描述**当前实现**。
+> 状态：v3.29（2026-12-02），P0–P5、列表展开体验、右侧 Tags / Sites 及个人置顶已实现。本文描述**当前实现**。
 > 未实施项见「未做与后续优化」及「右侧 Tags 决策」。上游：
 > [项目概览](_overview.md)、[顶部导航](navigation.md)。
 > 相关：[核心链接模型](links-model.md)、[收藏功能设计](collect-design.md)、
@@ -14,7 +14,7 @@
 目标：
 
 - 范围、排序、标签、站点、关键词全部用 URL 参数表达，可分享、可后退；
-- 收藏/取消、私人标题/备注、详情面板都在列表内完成；
+- 收藏/取消、置顶/取消置顶、私人标题/备注、详情面板都在列表内完成；
 - 键盘可完成移动、打开、收藏、编辑、搜索；
 - 游客看到同一列表（无个人层、无身份筛选），收藏时引导登录。
 
@@ -60,16 +60,18 @@ end
 |---|---|
 | `id` | `links.id`，行稳定键；DOM `#link-<id>` |
 | `link` | `title` / `url` / `desc` / `visibility` / `inserted_at` / `updated_at`，含 `site`、`tags` |
-| `my_user_link_id` | 为空即未收藏 |
+| `my_user_link_id` | 当前用户的个人关系记录 ID；可存在但尚未收藏 |
 | `my_title` | `user_links.title`，私人标题覆盖 |
 | `my_note` | `user_links.personal_note` |
 | `my_collected_at` | 收藏时间 |
-| `collected?` | `my_user_link_id != nil` |
+| `my_pinned_at` | 置顶时间 |
+| `collected?` | `my_collected_at != nil` |
+| `pinned?` | `my_pinned_at != nil` |
 | `mine?` | 服务端算 `link.submitter_id == actor.id`，不下发邮箱 |
 | `private?` | `link.visibility == :private`，只会出现在提交者自己的行上 |
-| `timestamp` | 按当前 `sort` 取 `updated_at` / `inserted_at` / `my_collected_at` |
+| `timestamp` | 按当前 `sort` 取 `updated_at` / `inserted_at` / `my_collected_at` / `my_pinned_at` |
 | `display_title` | `my_title \|\| link.title`（展示规则唯一处） |
-| `display_note` | `my_note`，未收藏为 `nil` |
+| `display_note` | `my_note`，没有个人关系记录时为 `nil`；取消收藏后保留已有备注 |
 
 不变式：
 
@@ -88,13 +90,14 @@ end
 
 ```text
 形态 A（Link 基准）    scope ∈ {all, uncollected, mine}
-形态 B（UserLink 基准）scope == collected（sort=collected 才能成立）
+形态 B（UserLink 基准）scope ∈ {collected, pinned}（分别按 collected_at / pinned_at 排序）
 ```
 
 - 形态 A 通过受限加载取回「我自己的」`user_links`
   （`load(user_links: Ash.Query.filter(UserLink, user_id == ^actor.id))`），
   策略链仍然生效；游客跳过该加载。
-- 形态 B `load(link: [:site, :tags])`，tag/site/q 通过 `link` 关系过滤。
+- 形态 B `load(link: [:site, :tags])`，`collected` 只读 `collected_at` 非空记录，
+  `pinned` 只读 `pinned_at` 非空记录；tag/site/q 通过 `link` 关系过滤。
 - `page(actor, params, opts \\ [])` 返回 `{:ok, items, more?}`；
   `params` 支持 atom/string 键，`opts` 支持 `:page_size`（默认 24）。
 
@@ -103,7 +106,8 @@ end
 | 值 | 含义 | 登录 |
 |---|---|---|
 | `all`（默认） | 我能看到的全部，**含自己提交的 private** | 否；游客即 public |
-| `collected` | 我收藏的（含自己收藏的 private） | 是 |
+| `pinned` | 我置顶的链接，可包含未收藏项 | 是 |
+| `collected` | 我收藏的（含自己收藏的 private；导航标签为 `Collected`） | 是 |
 | `uncollected` | 我能看到但未收藏的（与 collected 互补，I6） | 是 |
 | `mine` | 我提交的，含 private | 是 |
 
@@ -117,6 +121,7 @@ end
 | `updated`（默认） | `updated_at desc, id desc` | 所有范围 |
 | `submitted` | `inserted_at desc, id desc` | `mine` 的默认 |
 | `collected` | `collected_at desc, id desc` | 仅 `collected` 范围；其他范围回落 |
+| `pinned` | `pinned_at desc, id desc` | 仅 `pinned` 范围；其他范围回落 |
 
 ### 4.3 筛选
 
@@ -144,8 +149,8 @@ end
 
 | 参数 | 取值 | 默认 | 非法值 |
 |---|---|---|---|
-| `scope` | `all` / `collected` / `uncollected` / `mine` | `all` | 回落 `all` |
-| `sort` | `updated` / `collected` / `submitted` | 按范围 | 回落范围默认 |
+| `scope` | `all` / `pinned` / `collected` / `uncollected` / `mine` | `all` | 回落 `all` |
+| `sort` | `updated` / `collected` / `pinned` / `submitted` | 按范围 | 回落范围默认 |
 | `tag` | 字符串或字符串列表 | 无 | 无匹配即空结果 |
 | `site` | host 字符串 | 无 | 同上 |
 | `q` | 字符串 | 无 | 空白视为无 |
@@ -181,13 +186,18 @@ end
   它仍处于正常文档流中；链接列表继续使用页面原生上下滚动，不创建独立滚动容器。
 - 筛选区与列表内容使用相同列宽；高亮行在上移或下移时会避开顶部导航和筛选区，始终滚入可视区域。
 - 右侧 Tags 提供 Hot / Latest 两种排序和链接筛选；Sites 的 Hot / Latest 列表待实现。
-- 游客：隐藏身份 scope 与 `collected` 排序；全局导航保留登录和 Extension 入口；
+- 游客：隐藏身份 scope 与 `collected` / `pinned` 排序；全局导航保留登录和 Extension 入口；
   点 Collect 跳登录。
-- 行：`#link-<id>`；收起时按顺序显示标题、host / 提交相对时间 / 提交者 ID 前 6 位 /
+- 行：`#link-<id>`；悬浮时以浅靛蓝边框、微弱底色和柔和阴影提示可交互，不盖过高亮 ring。
+  收起时按顺序显示标题、host / 提交相对时间 / 提交者 ID 前 6 位 /
   已收藏时的相对收录时间、标签、Personal note 摘要（无备注则省略）；host 与标签可点击筛选。
-- 提交者或管理员在紧凑态也可直接添加标签；已有标签的移除仍在展开态操作。
+- 提交者或管理员在紧凑态也可添加、移除标签；`t` 聚焦当前条目的添加标签输入框，
+  不为此展开详情。
 - Copy link 按钮紧邻标题链接；未收藏时书签图标、已收藏时划线书签图标与上下箭头
   统一在标题行右上角，图标按钮保留无障碍名称与悬停提示，展开前后位置不变。
+- 登录用户可独立置顶或取消置顶，不要求先收藏；`Pinned` scope 显示自己的置顶项，
+  按 `pinned_at desc, id desc` 排序。置顶只影响该 scope，不改变其他 scope 的排序。
+  Pin / Unpin 使用图标按钮，并通过友好悬停提示说明操作效果。
 - 私人层编辑：已收藏条目展开后显示完整 Personal note 和私人标题自动保存输入框，
   停止输入约 500ms 或离开输入框时保存。展开时不自动聚焦；`i` 聚焦备注并将光标放在末尾。
   私人标题已有值时显示该值；未设置时输入保持空白，以 placeholder 提示可设置自定义标题，不显示额外字段标签。
@@ -239,10 +249,11 @@ end
 
 - 每行使用**上下箭头图标**表示展开/收起，不显示「详情」等按钮文字。箭头固定在标题行右上角的操作组中，展开前后不移动；通过方向变化表达状态。
 - 箭头是独立的展开按钮，不与打开原链接、收藏或编辑操作共用点击区域；提供明确的无障碍名称、状态及悬停提示。
+- 点击卡片空白处会将高亮移到该条目并展开；点击展开箭头也会同步移动高亮。标题外链、复制、收藏和筛选等控件仍执行各自操作。
 - 展开仍对应现有 `?link=<id>` URL 状态；点击箭头切换当前条目，浏览器前进/后退可恢复展开状态。展开态点击卡片空白处不收起，只有点击展开箭头或键盘操作才切换状态。
 - 移动高亮时会先收起当前展开项；`Esc` 在输入框/备注区等可编辑控件有焦点时仅失焦；无输入焦点时先关闭详情并保留高亮，再按一次清除高亮。
 - `i` 聚焦 Personal note 输入框并将光标放在末尾；打开详情不自动聚焦。备注和私人标题均自动保存；清空私人标题后回退显示原始共享标题。
-- `t` 为当前高亮条目打开详情并聚焦添加标签输入框；只有有权限编辑标签时生效。
+- `t` 聚焦当前可编辑条目的添加标签输入框，不为此展开详情。
 - 桌面与窄屏采用相同的信息顺序和箭头位置规则；窄屏只允许自然换行，不将展开内容改成另一种详情模式。
 
 #### 待办（TODO）
@@ -255,7 +266,8 @@ end
 |---|---|---|---|---|
 | 打开原链接 / 详情 | ✅ | ✅ | ✅ | ✅ |
 | `Collect` | 引导登录 | ✅ `Links.collect_link/3` | — | ✅ |
-| `Uncollect` | ❌ | — | ✅ `Links.uncollect/2` | ✅ |
+| `Uncollect` | ❌ | — | ✅ 清空 `collected_at`，保留其他个人状态 | ✅ |
+| `Pin` / `Unpin` | 引导登录 | ✅ `Links.pin_link/2` | ✅ `Links.unpin_link/2` | ✅ |
 | 私人标题 / 备注 | ❌ | ❌ | ✅ `Links.update_user_link/3` | ✅ |
 | 共享标题/描述/标签 | ❌ | ❌ | ❌ | ✅ `Links.update_link/3` |
 | 可见性 / 删除 | ❌ | ❌ | ❌ | ✅（无他人引用时） |
@@ -286,16 +298,21 @@ end
 |---|---|
 | `o` | 新窗口打开原链接 |
 | `c` | 收藏高亮行 |
-| `u` | 请求取消收藏高亮行；确认后删除个人收录记录及其私人标题、备注 |
+| `u` | 请求取消收藏高亮行；确认后清空收藏时间，保留其余个人状态 |
 
-取消收藏会先显示应用内确认对话框；取消时保留收录及私人内容，确认后才执行删除。
+对已收藏条目再次触发收藏（包括快捷键 `c`）时不重复写入，并通过右下角 flash
+告知用户该条目已收藏及其时间（`YYYY-MM-DD HH:mm`）。
+
+取消收藏会先显示应用内确认对话框；确认后只清空 `collected_at`，保留置顶、私人标题及备注。
+`UserLink` 代表用户与链接的个人关系，不再等同于“已收藏”；`collected?` 和 `pinned?`
+分别由 `collected_at`、`pinned_at` 是否为空决定。
 
 ### 编辑
 
 | 键 | 行为 |
 |---|---|
 | `i` | 聚焦 Personal note 并将光标放在末尾；条目收起时先展开已收藏条目 |
-| `t` | 为当前高亮条目打开详情并聚焦添加标签输入框（需有编辑权限） |
+| `t` | 聚焦当前高亮条目的添加标签输入框（需有编辑权限；不展开详情） |
 
 ### 搜索与帮助
 
@@ -317,14 +334,35 @@ end
   由 `Link` 读策略负责。
 - 索引：`links(visibility, updated_at desc, id desc)`、
   `links(submitter_id, updated_at desc, id desc)`、
-  `user_links(user_id, collected_at desc, id desc)`（迁移
-  `20261130041912_add_feed_indexes`）。
+  `user_links(user_id, collected_at desc, id desc)`、
+  `user_links(user_id, pinned_at desc, id desc) WHERE pinned_at IS NOT NULL`。
 - 相关 action：`Link.read_feed`；门面写入函数 `Links.collect_link/3`、
-  `uncollect/2`、`update_user_link/3`、`update_link/3`。
+  `uncollect/2`、`pin_link/2`、`unpin_link/2`、`update_user_link/3`、`update_link/3`。
+
+### 8.1 置顶 Link 技术方案
+
+- **关系模型**：每个 `(user_id, link_id)` 仍由唯一 `UserLink` 表示；它是个人关系记录，
+  不是收藏状态本身。`collected_at` 与 `pinned_at` 均可空，分别表示收藏与置顶状态。
+- **写入**：`Links.pin_link/2` 在需要时创建 `UserLink`，之后由 `:pin` / `:mark_pinned`
+  action 设置 `pinned_at`；`Links.unpin_link/2` 清空该字段。两个操作只允许登录用户对可见、
+  可收藏链接执行，并复用 Link 行锁避免与可见性变更竞态。
+- **取消收藏**：`Links.uncollect/2` 改为更新 `collected_at: nil`，不删除 `UserLink`，
+  因而保留 pin、私人标题和备注。再次收藏会设置新的 `collected_at`，且不覆盖既有私人字段。
+- **读取**：`collected` scope 过滤 `collected_at IS NOT NULL`；`uncollected` 是其补集，
+  所以仅置顶但未收藏的条目仍属于 `uncollected`。新增登录用户专属 `pinned` scope，
+  以 UserLink 为基准，过滤 `pinned_at IS NOT NULL`，按 `pinned_at DESC, id DESC` 分页。
+- **排序范围**：`pinned` 是与其他 scope 并列的独立列表；置顶不会自动把条目移到 `all`、
+  `collected` 等其他 scope 的顶部。
+- **索引**：新增 `user_links(user_id, pinned_at DESC, id DESC)` 部分索引，
+  只包含 `pinned_at IS NOT NULL` 的记录。
+- **FeedItem/UI**：`collected?` 由 `my_collected_at` 推导，`pinned?` 由 `my_pinned_at`
+  推导；Home 行和详情面板提供 Pin/Unpin，成功后重读当前行，Pinned 列表取消置顶时移除该行。
+- **后续状态**：Read later、Like/评分/推荐度暂不实现；语义确定后再决定是否扩展 `UserLink`
+  状态字段，不预先加入未使用字段。
 
 ## 9. 测试
 
-- `test/slink/links/queries/feed_test.exs`：scope/sort 矩阵、`all` 含自己
+- `test/slink/links/queries/feed_test.exs`：scope/sort 矩阵、Pinned 顺序、`all` 含自己
   private、I6 互补、他人 private/备注不可见、tag/site/q 过滤与组合、
   分页、FeedItem 映射与空值回退。
 - `test/slink_web/live/links/default_live_test.exs`：游客/登录视图、scope
@@ -342,6 +380,8 @@ end
 已定：
 
 - 单一融合列表；`all` 含自己 private（F2）；游客退化为 public；
+- 个人置顶使用 `UserLink.pinned_at` 和独立 `pinned` scope；不影响其他 scope 的排序；
+  Uncollect 清空 `collected_at`，保留其他个人状态；
 - 详情在所选 FeedItem 下原地展开，展示与收藏、编辑等操作都在当前条目内完成；
   右侧 Tags 与 Sites 初版已实现；未收藏不可加备注（F5）；
 - 详情省略重复标题；备注摘要仅在收起行显示，标题/备注输入在展开状态自动保存；
@@ -356,6 +396,9 @@ end
 后续优化：`DefaultLive` 已约 1400 行，计划把工具栏、行、详情面板、帮助浮层拆成
 函数组件（不用 LiveComponent），并把 `.FeedKeys` / `.CopyLink` 移入
 `assets/js` 外部 hooks。
+
+后续标签添加可改为独立弹窗：默认聚焦输入框，并提供最近添加、同站点高频及智能推荐标签；
+点击推荐即可添加，也保留手动输入。当前先复用紧凑态与展开态的内联标签输入框。
 
 ## 11. 右侧 Tags 决策
 
@@ -432,6 +475,10 @@ Sites 与 Tags 由同一个按批读取的聚合查询生成，避免对可见�
 
 ## 14. 修订记录
 
+- v3.30（2026-12-02）：调整 scope 顺序为 All links、Pinned、Collected、Uncollected、
+  Submitted；将 My collection 标签改为 Collected，Pin / Unpin 改用图标并增加悬停提示。
+- v3.29（2026-12-02）：以 `UserLink.pinned_at` 实现个人置顶和独立 Pinned scope；
+  Uncollect 改为清空 `collected_at` 并保留其他个人状态。
 - v3.28（2026-12-02）：增加右侧 Hot / Latest Sites 列表，显示可见链接数并复用 site 筛选。
 - v3.28（2026-12-02）：增加右侧 Hot / Latest Sites 列表，显示可见链接数并复用 site 筛选。
 - v3.27（2026-12-02）：实现右侧 Tags 热门/最新列表、关联链接计数与现有 URL 标签筛选。

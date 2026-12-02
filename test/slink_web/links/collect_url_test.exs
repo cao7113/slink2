@@ -92,6 +92,24 @@ defmodule SlinkWeb.Links.CollectUrlTest do
       assert {:ok, %UserLink{}} = fetch_user_link(link.id, reader.id)
     end
 
+    test "collects a previously pinned but uncollected link", %{conn: conn} do
+      author = eligible_user_fixture("collect-pinned-author@example.com")
+      link = link_fixture(author)
+
+      reader = user_fixture("collect-pinned-reader@example.com")
+      {token, _api_key} = api_key_fixture(reader)
+      pinned = pin_fixture(reader, link)
+
+      body = json_response(collect(conn, token, link.url, "Ignored title"), 201)
+
+      assert body["action"] == "collected"
+
+      assert {:ok, %UserLink{collected_at: %DateTime{}, pinned_at: pinned_at}} =
+               fetch_user_link(link.id, reader.id)
+
+      assert pinned_at == pinned.pinned_at
+    end
+
     test "requires submission eligibility only when creating a new link", %{conn: conn} do
       user = user_fixture("collect-ineligible@example.com")
       {token, _api_key} = api_key_fixture(user)

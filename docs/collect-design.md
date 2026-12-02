@@ -1,8 +1,8 @@
 # 收藏功能设计
 
 > 文档类型：设计文档（分层约定 + 用例编排 + 接口契约）
-> 状态：v1.1（2026-11-30）。P0–P2 已实现；Web 首页个人层编辑（home.md P3）
-> 已落地，插件 API 的 P3 及以后为规划；术语表见 1.1
+> 状态：v1.2（2026-12-02）。按 URL 收藏与 Web 首页个人层编辑已落地；
+> 插件 API 后续阶段仍按本文规划；术语表见 1.1
 > 上游：[核心链接模型](links-model.md)、[URL 自动标题](url-title.md)
 > 相关：[浏览器插件](extension-collector.md)、[网站页面规划](pages.md)
 > 沿革：本文合并了 `collect-architecture.md`、`collect-multi-entry.md`、
@@ -16,13 +16,13 @@
 
 | 用例 | 身份 | 做什么 | 落点 |
 |---|---|---|---|
-| **按 URL 收录** | `url` | URL 不存在就创建 Link，然后写 UserLink | `Commands.CollectUrl`：跨资源，需要事务 |
-| **按链接收藏** | `link_id` | 链接已存在，只写一行 UserLink | `UserLink.collect` action：单资源 |
+| **按 URL 收录** | `url` | URL 不存在就创建 Link，然后设置 UserLink 的收藏状态 | `Commands.CollectUrl`：跨资源，需要事务 |
+| **按链接收藏** | `link_id` | 链接已存在，设置 UserLink 的收藏状态 | `UserLink.collect` action：单资源 |
 
 三个关键词：
 
 - **Link**：一个 URL 的公共记录，全局唯一（`url_key` 唯一约束）。
-- **UserLink**：某个用户对某个 Link 的收藏，带私人标题和私人备注。
+- **UserLink**：某个用户对某个 Link 的个人关系，包含收藏/置顶状态及私人标题、备注。
 - **命名**：按 URL 的用例叫 `CollectUrl`（HTTP 端点为 `/collect-url`），按链接
   收藏的门面函数叫 `collect_link`。不再使用含糊的 `collect`，避免把两个用例
   混成一个入口。
@@ -38,7 +38,8 @@
 | 术语 | 层级 | 含义 | 代码位置 |
 |---|---|---|---|
 | **submit / 提交** | 平台公共层 | 向平台提交一条 URL，创建或维护公共 `Link`；需要提交资格 | `Link` 的 `:submit` action、`Links.submit_link/3`、`users.allow_submit_at` |
-| **collect / 收藏** | 个人层 | 把一条已存在的链接收进个人收藏，写一行 `UserLink`；登录即可 | `UserLink` 的 `:collect` action、`Links.collect_link/3` |
+| **collect / 收藏** | 个人层 | 把一条已存在的链接收进个人收藏，设置 `UserLink.collected_at`；登录即可 | `UserLink` 的 `:collect` action、`Links.collect_link/3` |
+| **pin / 置顶** | 个人层 | 设置 `UserLink.pinned_at`；不要求该链接已收藏 | `UserLink.pin`、`Links.pin_link/2` |
 | **collect-url / 按 URL 收录** | 复合用例 | 以 URL 为身份：URL 不存在则先 submit 再 collect，已存在则只 collect | `Commands.CollectUrl`、`POST /api/json/links/collect-url`、CLI `collect-url` |
 | **ensure_link_by_url / URL → Link 原语** | 领域原语 | 确保某个 URL 在平台上有 `Link`：规范化一次、按策略查找、必要时 submit、并发冲突复用 | `Links.ensure_link_by_url/3` → `{:ok, link, :created \| :already_existed}` |
 | **find_link_by_url / 只读查询** | 领域原语 | 同上但不创建；看不见的行（他人 private）等同于不存在 | `Links.find_link_by_url/2` → `{:ok, link \| nil}` |
@@ -137,7 +138,8 @@ Service 门面，Command 是事务脚本，`SlinkWeb.Api` 是 Hexagonal 里的�
 | 按 URL 收录（建 Link + 写 UserLink） | `url` | `Commands.CollectUrl` | 跨资源、需要事务 |
 | URL → Link（原语） | `url` | `Links.ensure_link_by_url/3` | 规范化 + 策略内查找 + submit + 并发复用；所有 URL 入口共用 |
 | 收藏已有链接 | `link_id` | `UserLink.collect` action | 单行 upsert，`EnsureCollectible` 内含锁 |
-| 取消收藏 | `link_id` 或 `user_link_id` | `UserLink.uncollect` action | 单行删除，幂等 |
+| 取消收藏 | `link_id` 或 `user_link_id` | `UserLink.uncollect` action | 清空 `collected_at`，保留关系行，幂等 |
+| 置顶 / 取消置顶 | `link_id` | `UserLink.pin` / `UserLink.unpin` action | 分别设置 / 清空 `pinned_at` |
 | 改私人标题 / 备注 | `link_id` | `UserLink.update_user_link` action | 单行更新，owner policy |
 | 改共享标题 / 描述 | `link_id` | `Link.update_link` action | 单资源，提交者 / 管理员 policy |
 | 改公共标签 | `link_id` | `Link.set_tags` action | 单资源 + 标签关系 |
@@ -161,7 +163,9 @@ find_link_by_url(actor, url)            只读：{:ok, link | nil}，看不见�
 submit_link(actor, url, params \\ %{})  底层创建（不查找，URL 已存在会失败；入口请用 ensure）
 get_user_link(actor, link_id)           {:ok, user_link | nil}
 collect_link(actor, link_id, opts)      收藏已有 Link（身份是 link_id）
-uncollect(actor, link_id | user_link_id) 幂等取消收藏
+uncollect(actor, link_id | user_link_id) 清空 collected_at，保留其他个人状态
+pin_link(actor, link_id)                设置 pinned_at，不要求已收藏
+unpin_link(actor, link_id)              清空 pinned_at
 update_user_link(actor, link_id, attrs)  改私人标题 / 备注
 update_link(actor, link_ref, attrs) 改共享标题 / 描述 / 标签（attrs 可含 :tag_names；link_ref 为 %Link{} 或 link_id）
 ```
@@ -318,7 +322,8 @@ policy 只有 `actor_present()`。
 | 插件快捷键 | `url` | `POST /api/json/links/collect-url` → `Commands.CollectUrl` | 只发 `link.title`；已存在 → 收藏；已收藏 → `:already_collected`；他人 private → 400「不可用」；无提交资格且 URL 不存在 → 403 |
 | 插件表单（P2） | `url` + 显式字段 | 同上；已收藏则 `update_user_link` | `link_params` 仅创建时生效；非提交者只能填私人字段 |
 | Web 广场 Collect | `link_id` | `Links.collect_link/3` | 不创建、不写共享字段、不写私人标题 |
-| Web 广场 Collected / Remove | `user_link_id` | `Links.uncollect/2` | 幂等，重复 Remove 不报错 |
+| Web 广场 Pin / Unpin | `link_id` | `Links.pin_link/2` / `Links.unpin_link/2` | 可独立于收藏 |
+| Web 广场 Collected / Remove | `user_link_id` | `Links.uncollect/2` | 清空收藏状态，保留私人字段与置顶；幂等 |
 | Web 我的收藏编辑 | `link_id` | `Links.update_user_link/3` | 清空 title 即回退共享标题 |
 | Web 提交者编辑 | `link_id` | `Links.update_link/3` | 提交者 / 管理员；`last_editor_id` 由 action 维护 |
 | CLI | `url` 或 `link_id` | 同一门面 | 子命令显式区分 `collect-url <url>`（按 URL 收录：需要时创建 Link 再收藏）与 `collect <link-id>`（收藏已有链接），与端点 `/collect-url`、`Commands.CollectUrl` 同名 |

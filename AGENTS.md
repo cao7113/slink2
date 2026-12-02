@@ -43,6 +43,7 @@ custom classes must fully style the input
 - Implement **subtle micro-interactions** (e.g., button hover effects, and smooth transitions)
 - Ensure **clean typography, spacing, and layout balance** for a refined, premium look
 - Focus on **delightful details** like hover effects, loading states, and smooth page transitions
+- **Always place flash notifications fixed at the bottom-right of the viewport**, with enough spacing and stacking order to never cover or obstruct the sticky top navigation bar.
 
 
 <!-- usage-rules-start -->

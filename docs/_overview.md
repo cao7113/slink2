@@ -28,10 +28,13 @@
 
 ## Home links main page
 
-tags list
-- 右侧 hot/latest tags 列表
-sites list
-- todo
+
+- 稍后再看（Read later）
+- 喜欢 Link、评分或推荐度
+
+- tag search and pin
+
+添加 tag 时，通过单独弹框方式添加 tag，在弹窗页面里可以添加更多 tag 上下文，如最近添加的 tag，同站点高频 tag，智能推荐 tag，用户通过点击推荐 tag 就能给 link 加 tag 或独自输入 tag（弹窗后默认聚焦输入框）
 
 ## 认证 & Admin
 

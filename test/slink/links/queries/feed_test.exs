@@ -101,6 +101,7 @@ defmodule Slink.Links.Queries.FeedTest do
       collected = Fixtures.link_fixture(author, %{title: "Collected"})
       not_collected = Fixtures.link_fixture(author, %{title: "Not collected"})
       _user_link = Fixtures.collect_fixture(user, collected)
+      _pin = Fixtures.pin_fixture(user, not_collected)
 
       {items, _more?} = feed!(user, %{scope: :collected})
 
@@ -129,6 +130,7 @@ defmodule Slink.Links.Queries.FeedTest do
       second = Fixtures.link_fixture(author, %{title: "Second"})
       third = Fixtures.link_fixture(author, %{title: "Third"})
       _user_link = Fixtures.collect_fixture(user, second)
+      _pin = Fixtures.pin_fixture(user, third)
 
       {all, _more?} = feed!(user, %{scope: :all})
       {collected, _more?} = feed!(user, %{scope: :collected})
@@ -136,7 +138,46 @@ defmodule Slink.Links.Queries.FeedTest do
 
       assert ids(collected) == [second.id]
       assert ids(uncollected) == Enum.sort([first.id, third.id])
+      assert Enum.any?(uncollected, &(&1.id == third.id and not &1.collected? and &1.pinned?))
       assert Enum.sort(ids(collected) ++ ids(uncollected)) == ids(all)
+    end
+  end
+
+  describe "scope: pinned" do
+    test "returns this user's pinned links by pinned_at descending, including uncollected links" do
+      author = Fixtures.eligible_user_fixture("feed-pinned-author@example.com")
+      user = Fixtures.user_fixture("feed-pinned-user@example.com")
+      other = Fixtures.user_fixture("feed-pinned-other@example.com")
+      older = Fixtures.link_fixture(author, %{title: "Older pin"})
+      newer = Fixtures.link_fixture(author, %{title: "Newer pin"})
+      not_pinned = Fixtures.link_fixture(author, %{title: "Not pinned"})
+
+      _older_pin =
+        Fixtures.pin_fixture(user, older, %{pinned_at: ~U[2026-01-01 00:00:00.000000Z]})
+
+      _newer_pin =
+        Fixtures.pin_fixture(user, newer, %{pinned_at: ~U[2026-02-01 00:00:00.000000Z]})
+
+      _other_pin = Fixtures.pin_fixture(other, not_pinned)
+
+      {items, false} = feed!(user, %{scope: :pinned})
+
+      assert Enum.map(items, & &1.id) == [newer.id, older.id]
+      assert Enum.all?(items, &(&1.pinned? and not &1.collected?))
+
+      assert Enum.map(items, & &1.timestamp) == [
+               ~U[2026-02-01 00:00:00.000000Z],
+               ~U[2026-01-01 00:00:00.000000Z]
+             ]
+    end
+
+    test "guests fall back to all" do
+      author = Fixtures.eligible_user_fixture("feed-pinned-guest-author@example.com")
+      link = Fixtures.link_fixture(author, %{title: "Visible"})
+
+      {items, false} = feed!(nil, %{scope: :pinned})
+
+      assert ids(items) == [link.id]
     end
   end
 
@@ -189,6 +230,7 @@ defmodule Slink.Links.Queries.FeedTest do
       assert item.display_title == "My title"
       assert item.display_note == "Why I saved it"
       assert item.collected?
+      refute item.pinned?
       refute item.mine?
       refute item.private?
       assert item.timestamp == item.my_collected_at
@@ -229,6 +271,21 @@ defmodule Slink.Links.Queries.FeedTest do
 
       assert Enum.map(items, & &1.id) == [newer.id, older.id]
       assert Enum.all?(items, &(&1.timestamp == &1.my_collected_at))
+    end
+
+    test "sort=pinned orders by pinned_at descending" do
+      author = Fixtures.eligible_user_fixture("feed-sort-pinned-author@example.com")
+      user = Fixtures.user_fixture("feed-sort-pinned-user@example.com")
+      older = Fixtures.link_fixture(author, %{title: "Older"})
+      newer = Fixtures.link_fixture(author, %{title: "Newer"})
+
+      Fixtures.pin_fixture(user, older, %{pinned_at: ~U[2026-01-01 00:00:00.000000Z]})
+      Fixtures.pin_fixture(user, newer, %{pinned_at: ~U[2026-02-01 00:00:00.000000Z]})
+
+      {items, false} = feed!(user, %{scope: :pinned, sort: :pinned})
+
+      assert Enum.map(items, & &1.id) == [newer.id, older.id]
+      assert Enum.all?(items, &(&1.timestamp == &1.my_pinned_at))
     end
 
     test "collected scope supports sort=updated through the link relationship" do

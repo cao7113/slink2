@@ -150,16 +150,17 @@ URL 不需要单独存列：`edit` 的 URL 从 `link_id` 关联得到；
 `visibility` **不允许**出现在其他用户的 `edit` 请求中；只有提交者或管理员
 可以直接修改可见性。
 
-### 3.4 user_links（个人收藏）
+### 3.4 user_links（用户与链接的个人关系）
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `id` | uuid | |
 | `link_id` | uuid | |
 | `user_id` | uuid | |
-| `title` | text，可空 | 收藏者自己的标题覆盖；为空时展示回退到 `links.title` |
+| `title` | text，可空 | 用户自己的标题覆盖；为空时展示回退到 `links.title` |
 | `personal_note` | text，可空 | 个人备注，纯文本，限制长度（建议 2000） |
-| `collected_at` | utc_datetime | 收藏时间；收藏时写入，导入场景可使用外部时间 |
+| `collected_at` | utc_datetime，可空 | 收藏时间；为空表示未收藏 |
+| `pinned_at` | utc_datetime，可空 | 置顶时间；为空表示未置顶 |
 | `inserted_at` / `updated_at` | utc_datetime | |
 
 约束：
@@ -175,7 +176,8 @@ UNIQUE (link_id, user_id);
 - 重复收藏不覆盖已有的 `title` / `personal_note`；修改或清空走
   `update_user_link`（清空 title 即恢复使用共享标题）。
 - 个人私有标签本期不实现，后续可作为独立表或字段加入。
-- 取消收藏是硬删除该行。
+- `UserLink` 行可只记录置顶或保留的私人字段；是否收藏由 `collected_at` 是否为空判断。
+- 取消收藏只清空 `collected_at`，保留置顶及私人字段。
 - 链接被硬删除时，`user_links` 一并级联删除（见第 4.1 节权限限制）。
 
 ### 3.5 tags / link_tags / sites
@@ -316,8 +318,9 @@ B 提交 URL（存在 private 链接 A）
 **Slink.Links.UserLink**
 
 - `collect`（登录用户 + 链接 public，幂等 upsert）
-- `update_user_link`（仅 owner，仅 `personal_note`）
-- `uncollect`（仅 owner，硬删除）
+- `pin` / `unpin`（仅登录用户；设置或清空 `pinned_at`）
+- `update_user_link`（仅 owner，更新私人标题与备注）
+- `uncollect`（仅 owner，清空 `collected_at`，保留关系行）
 
 **Slink.Links.ChangeRequest**
 

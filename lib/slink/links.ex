@@ -136,6 +136,23 @@ defmodule Slink.Links do
   end
 
   @doc """
+  Pins an existing link for `actor`.
+  """
+  @spec pin_link(Slink.Accounts.User.t(), Ecto.UUID.t()) ::
+          {:ok, UserLink.t()} | {:error, term()}
+  def pin_link(actor, link_id) do
+    UserLink.pin(actor, link_id)
+  end
+
+  @doc """
+  Clears `actor`'s pin for `link_id`. It is idempotent.
+  """
+  @spec unpin_link(Slink.Accounts.User.t(), Ecto.UUID.t()) :: :ok | {:error, term()}
+  def unpin_link(actor, link_id) do
+    UserLink.unpin(actor, link_id)
+  end
+
+  @doc """
   Fetches a user link for `actor` and `link_id`.
   """
   @spec get_user_link(Slink.Accounts.User.t(), Ecto.UUID.t()) ::
@@ -145,9 +162,9 @@ defmodule Slink.Links do
   end
 
   @doc """
-  Removes `actor`'s collection for `link_or_user_link_id`.
-  Accepts either a `link_id` or a `user_link_id`. It is idempotent:
-  returns `:ok` even if the collection does not exist.
+  Clears `actor`'s collection timestamp for `link_or_user_link_id`.
+  Accepts either a `link_id` or a `user_link_id`. It preserves pin and personal
+  fields and is idempotent.
   """
   @spec uncollect(Slink.Accounts.User.t(), Ecto.UUID.t()) :: :ok | {:error, term()}
   def uncollect(actor, target_id) do
@@ -158,12 +175,12 @@ defmodule Slink.Links do
 
     case Ash.read_one(query, domain: __MODULE__, authorize?: false) do
       {:ok, %UserLink{} = user_link} ->
-        Ash.destroy(user_link,
-          action: :uncollect,
-          domain: __MODULE__,
-          actor: actor,
-          authorize?: true
-        )
+        case user_link
+             |> Ash.Changeset.for_update(:uncollect, %{}, actor: actor)
+             |> Ash.update(domain: __MODULE__, actor: actor, authorize?: true) do
+          {:ok, _user_link} -> :ok
+          {:error, error} -> {:error, error}
+        end
 
       {:ok, nil} ->
         :ok

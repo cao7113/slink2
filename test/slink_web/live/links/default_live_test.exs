@@ -42,6 +42,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert has_element?(view, "#home-scope-all")
       refute has_element?(view, "#home-scope-collected")
       refute has_element?(view, "#home-scope-uncollected")
+      refute has_element?(view, "#home-scope-pinned")
       refute has_element?(view, "#home-scope-mine")
     end
 
@@ -143,6 +144,12 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       {:ok, view, _html} = signed_in(conn, user) |> live(~p"/")
 
+      assert has_element?(
+               view,
+               "#home-scope-all + #home-scope-pinned + #home-scope-collected + #home-scope-uncollected + #home-scope-mine"
+             )
+
+      assert has_element?(view, "#home-scope-collected", "Collected")
       assert has_element?(view, "#link-#{collected.id}")
       assert has_element?(view, "#link-#{uncollected.id}")
 
@@ -156,6 +163,52 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert_patch(view, ~p"/")
 
       assert has_element?(view, "#link-#{uncollected.id}")
+    end
+
+    test "pinning is independent of collection and the pinned scope lists pins", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-pin-author@example.com")
+      user = Fixtures.user_fixture("default-pin-user@example.com")
+      pinned_link = Fixtures.link_fixture(author, %{title: "Pinned without collecting"})
+      other_link = Fixtures.link_fixture(author, %{title: "Not pinned"})
+
+      {:ok, view, _html} = signed_in(conn, user) |> live(~p"/")
+
+      assert has_element?(
+               view,
+               "#pin-toggle-#{pinned_link.id}[title='Pin to keep this link in your Pinned list']"
+             )
+
+      assert has_element?(view, "#pin-toggle-#{pinned_link.id} svg")
+
+      view |> element("#pin-toggle-#{pinned_link.id}") |> render_click()
+
+      assert has_element?(
+               view,
+               "#pin-toggle-#{pinned_link.id}[title='Unpin to remove this link from your Pinned list']"
+             )
+
+      assert has_element?(view, "#pin-toggle-#{pinned_link.id} svg")
+
+      assert has_element?(view, "#link-#{pinned_link.id}[data-pinned='true']")
+      assert has_element?(view, "#link-#{pinned_link.id}[data-collected='false']")
+
+      assert {:ok, %UserLink{collected_at: nil, pinned_at: %DateTime{}}} =
+               UserLink.fetch(user, pinned_link.id)
+
+      view |> element("#home-scope-pinned") |> render_click()
+
+      assert_patch(view, ~p"/?scope=pinned")
+      assert has_element?(view, "#home-scope-pinned[aria-current='page']")
+      assert has_element?(view, "#link-#{pinned_link.id}")
+      refute has_element?(view, "#link-#{other_link.id}")
+
+      view |> element("#pin-toggle-#{pinned_link.id}") |> render_click()
+
+      refute has_element?(view, "#link-#{pinned_link.id}")
+      assert has_element?(view, "#home-empty")
+
+      assert {:ok, %UserLink{collected_at: nil, pinned_at: nil}} =
+               UserLink.fetch(user, pinned_link.id)
     end
 
     test "collected sort is only offered in the collected scope", %{conn: conn} do
@@ -211,6 +264,34 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert user_link_id(user, link)
     end
 
+    test "collecting an already collected row reports its original time", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-recollect-author@example.com")
+      user = Fixtures.user_fixture("default-recollect-user@example.com")
+      link = Fixtures.link_fixture(author, %{title: "Already saved"})
+      collected_at = DateTime.add(DateTime.utc_now(), -3_600, :second)
+
+      _user_link =
+        Fixtures.collect_fixture(user, link, %{
+          collected_at: collected_at,
+          personal_note: "Keep this note"
+        })
+
+      {:ok, view, _html} = signed_in(conn, user) |> live(~p"/")
+
+      view |> render_hook("collect", %{"id" => link.id})
+
+      assert has_element?(
+               view,
+               "#flash-info",
+               "Already collected at #{Calendar.strftime(collected_at, "%Y-%m-%d %H:%M")}"
+             )
+
+      assert has_element?(view, "#flash-info.toast-bottom.toast-end")
+
+      assert {:ok, %UserLink{collected_at: ^collected_at, personal_note: "Keep this note"}} =
+               UserLink.fetch(user, link.id)
+    end
+
     test "collecting from uncollected removes the row", %{conn: conn} do
       author = Fixtures.eligible_user_fixture("default-uncollected-author@example.com")
       user = Fixtures.user_fixture("default-uncollected-user@example.com")
@@ -246,7 +327,13 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       view |> element("#uncollect-#{user_link.id}") |> render_click()
 
       assert has_element?(view, "#uncollect-confirmation[role='alertdialog']")
-      assert has_element?(view, "#uncollect-confirmation", "permanently deletes")
+
+      assert has_element?(
+               view,
+               "#uncollect-confirmation",
+               "private title, note, and pin are kept"
+             )
+
       assert has_element?(view, "#uncollect-cancel")
       assert has_element?(view, "#uncollect-confirm")
 
@@ -266,7 +353,13 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       refute has_element?(view, "#uncollect-confirmation")
       assert has_element?(view, "#link-#{link.id}")
       assert has_element?(view, "#collect-#{link.id}")
-      assert {:ok, nil} = fetch_user_link(user, link)
+
+      assert {:ok,
+              %UserLink{
+                collected_at: nil,
+                title: "Private title",
+                personal_note: "Private note"
+              }} = fetch_user_link(user, link)
     end
 
     test "uncollecting from collected removes the row", %{conn: conn} do
@@ -285,7 +378,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       view |> element("#uncollect-confirm") |> render_click()
 
       refute has_element?(view, "#link-#{link.id}")
-      assert {:ok, nil} = fetch_user_link(user, link)
+      assert {:ok, %UserLink{collected_at: nil}} = fetch_user_link(user, link)
     end
 
     test "?tab= is ignored and the default view is shown", %{conn: conn} do
@@ -755,16 +848,53 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert has_element?(view, "#link-#{link.id} button[aria-label='Remove tag added']")
     end
 
+    test "submitters can remove tags from the compact row", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-compact-tag-remove@example.com")
+
+      link =
+        Fixtures.link_fixture(author, %{
+          title: "Compact tag removal",
+          tag_names: ["existing", "keep"]
+        })
+
+      {:ok, view, _html} = signed_in(conn, author) |> live(~p"/")
+
+      assert has_element?(view, "#link-#{link.id} button[aria-label='Remove tag existing']")
+      refute has_element?(view, "#feed-panel")
+
+      view
+      |> element("#link-#{link.id} button[aria-label='Remove tag existing']")
+      |> render_click()
+
+      refute has_element?(view, "#link-#{link.id} button[aria-label='Remove tag existing']")
+      assert has_element?(view, "#link-#{link.id} a[aria-label='Filter by tag keep']")
+      refute has_element?(view, "#feed-panel")
+    end
+
     test "non-submitters cannot edit shared tags", %{conn: conn} do
       author = Fixtures.eligible_user_fixture("default-tag-owner@example.com")
       viewer = Fixtures.user_fixture("default-tag-viewer@example.com")
       link = Fixtures.link_fixture(author, %{title: "Protected tags", tag_names: ["owner-tag"]})
 
-      {:ok, view, _html} = signed_in(conn, viewer) |> live(~p"/?link=#{link.id}")
+      {:ok, compact_view, _html} = signed_in(conn, viewer) |> live(~p"/")
 
-      refute has_element?(view, "#add-tag-form-#{link.id}")
-      assert has_element?(view, "#link-#{link.id}[data-can-edit-tags='false']")
-      refute has_element?(view, "#link-#{link.id} button[aria-label='Remove tag owner-tag']")
+      refute has_element?(compact_view, "#add-tag-form-#{link.id}")
+      assert has_element?(compact_view, "#link-#{link.id}[data-can-edit-tags='false']")
+
+      refute has_element?(
+               compact_view,
+               "#link-#{link.id} button[aria-label='Remove tag owner-tag']"
+             )
+
+      {:ok, expanded_view, _html} =
+        signed_in(conn, viewer) |> live(~p"/?link=#{link.id}")
+
+      refute has_element?(expanded_view, "#add-tag-form-#{link.id}")
+
+      refute has_element?(
+               expanded_view,
+               "#link-#{link.id} button[aria-label='Remove tag owner-tag']"
+             )
     end
 
     test "never shows another user's personal note", %{conn: conn} do

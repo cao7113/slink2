@@ -161,6 +161,20 @@ defmodule SlinkWeb.Links.DefaultLive do
     end
   end
 
+  def handle_event("pin-link", %{"id" => link_id}, socket) do
+    case socket.assigns.current_user do
+      nil -> {:noreply, redirect(socket, to: ~p"/auth/user/authx")}
+      user -> {:noreply, pin_link(socket, user, link_id)}
+    end
+  end
+
+  def handle_event("unpin-link", %{"id" => link_id}, socket) do
+    case socket.assigns.current_user do
+      nil -> {:noreply, redirect(socket, to: ~p"/auth/user/authx")}
+      user -> {:noreply, unpin_link(socket, user, link_id)}
+    end
+  end
+
   def handle_event("uncollect", %{"id" => user_link_id, "link-id" => link_id}, socket) do
     case socket.assigns.current_user do
       nil ->
@@ -340,24 +354,35 @@ defmodule SlinkWeb.Links.DefaultLive do
   end
 
   def handle_event("remove-tag", %{"link-id" => link_id, "tag-name" => tag_name}, socket) do
-    case {socket.assigns.current_user, socket.assigns.panel_item} do
-      {nil, _panel_item} ->
+    case socket.assigns.current_user do
+      nil ->
         {:noreply, redirect(socket, to: ~p"/auth/user/authx")}
 
-      {user, %FeedItem{id: ^link_id} = item} ->
-        if can_edit_tags?(item.link, user) do
-          names =
-            item.link.tags
-            |> Enum.reject(&(String.downcase(to_string(&1.name)) == String.downcase(tag_name)))
-            |> Enum.map(&to_string(&1.name))
+      user ->
+        case tag_item(socket, user, link_id) do
+          {:ok, %FeedItem{} = item} ->
+            if can_edit_tags?(item.link, user) do
+              names =
+                item.link.tags
+                |> Enum.reject(
+                  &(String.downcase(to_string(&1.name)) == String.downcase(tag_name))
+                )
+                |> Enum.map(&to_string(&1.name))
 
-          {:noreply, save_link_tags(socket, user, item, names, "")}
-        else
-          {:noreply, put_flash(socket, :error, "You do not have permission to edit these tags.")}
+              {:noreply, save_link_tags(socket, user, item, names, "")}
+            else
+              {:noreply,
+               put_flash(socket, :error, "You do not have permission to edit these tags.")}
+            end
+
+          {:ok, nil} ->
+            {:noreply, put_flash(socket, :error, "This link is no longer available.")}
+
+          {:error, error} ->
+            log_failure("load link tags", error)
+
+            {:noreply, put_flash(socket, :error, "Could not load this link to edit its tags.")}
         end
-
-      {_user, _panel_item} ->
-        {:noreply, put_flash(socket, :error, "This link is no longer available.")}
     end
   end
 
@@ -476,6 +501,56 @@ defmodule SlinkWeb.Links.DefaultLive do
   end
 
   defp collect(socket, user, link_id) do
+    case Links.get_user_link(user, link_id) do
+      {:ok, %UserLink{collected_at: %DateTime{} = collected_at}} ->
+        put_flash(socket, :info, "Already collected at #{panel_date(collected_at)}")
+
+      {:ok, _personal_link} ->
+        collect_new(socket, user, link_id)
+
+      {:error, error} ->
+        log_failure("check collected link", error)
+        put_flash(socket, :error, "Could not check this link. Please try again.")
+    end
+  end
+
+  defp pin_link(socket, user, link_id) do
+    case Links.pin_link(user, link_id) do
+      {:ok, _user_link} ->
+        if socket.assigns.scope == :pinned do
+          socket
+          |> reload(0)
+          |> put_flash(:info, "Pinned")
+        else
+          replace_item(socket, user, link_id, "Pinned")
+        end
+
+      {:error, error} ->
+        log_failure("pin link", error)
+        put_flash(socket, :error, "Could not pin this link. Please try again.")
+    end
+  end
+
+  defp unpin_link(socket, user, link_id) do
+    case Links.unpin_link(user, link_id) do
+      :ok ->
+        if socket.assigns.scope == :pinned do
+          socket
+          |> assign(:loaded_ids, MapSet.delete(socket.assigns.loaded_ids, link_id))
+          |> stream_delete(:links, %{id: link_id})
+          |> refresh_panel(user, link_id)
+          |> put_flash(:info, "Unpinned")
+        else
+          replace_item(socket, user, link_id, "Unpinned")
+        end
+
+      {:error, error} ->
+        log_failure("unpin link", error)
+        put_flash(socket, :error, "Could not unpin this link. Please try again.")
+    end
+  end
+
+  defp collect_new(socket, user, link_id) do
     with {:ok, _user_link} <- Links.collect_link(user, link_id) do
       socket = close_editor_if(socket, link_id)
 
@@ -766,9 +841,10 @@ defmodule SlinkWeb.Links.DefaultLive do
   end
 
   defp available_scopes(nil), do: [:all]
-  defp available_scopes(_user), do: [:all, :collected, :uncollected, :mine]
+  defp available_scopes(_user), do: [:all, :pinned, :collected, :uncollected, :mine]
 
   defp available_sorts(:collected), do: [:collected, :updated, :submitted]
+  defp available_sorts(:pinned), do: [:pinned]
   defp available_sorts(_scope), do: [:updated, :submitted]
 
   defp scope_path(scope, filters) do
@@ -853,26 +929,31 @@ defmodule SlinkWeb.Links.DefaultLive do
   defp maybe_param(params, _key, _false, _value), do: params
 
   defp default_sort(:collected), do: :collected
+  defp default_sort(:pinned), do: :pinned
   defp default_sort(:mine), do: :submitted
   defp default_sort(_scope), do: :updated
 
   defp page_title(:all), do: "Links"
-  defp page_title(:collected), do: "My collection"
+  defp page_title(:collected), do: "Collected"
   defp page_title(:uncollected), do: "Uncollected links"
+  defp page_title(:pinned), do: "Pinned links"
   defp page_title(:mine), do: "My submissions"
 
   defp scope_label(:all), do: "All links"
-  defp scope_label(:collected), do: "My collection"
+  defp scope_label(:collected), do: "Collected"
   defp scope_label(:uncollected), do: "Uncollected"
+  defp scope_label(:pinned), do: "Pinned"
   defp scope_label(:mine), do: "Submitted"
 
   defp sort_label(:updated), do: "Updated"
   defp sort_label(:collected), do: "Collected"
+  defp sort_label(:pinned), do: "Pinned"
   defp sort_label(:submitted), do: "Submitted"
 
   defp empty_title(:all), do: "No public links yet"
   defp empty_title(:collected), do: "No collected links yet"
   defp empty_title(:uncollected), do: "You've collected everything visible"
+  defp empty_title(:pinned), do: "No pinned links yet"
   defp empty_title(:mine), do: "You haven't submitted any links yet"
 
   defp empty_body(:all), do: "The first public link is waiting to be added."
@@ -881,6 +962,7 @@ defmodule SlinkWeb.Links.DefaultLive do
     do: "Collect something from the feed, or use the extension while you browse."
 
   defp empty_body(:uncollected), do: "Everything you can see is already in your collection."
+  defp empty_body(:pinned), do: "Pin links to keep them in this list."
 
   defp empty_body(:mine) do
     "Submit a link, or use the extension while you browse."
@@ -932,12 +1014,6 @@ defmodule SlinkWeb.Links.DefaultLive do
 
   defp panel_open?(%FeedItem{id: id}, %FeedItem{id: id}), do: true
   defp panel_open?(_panel_item, _item), do: false
-
-  defp editable_tag_chip?(%FeedItem{link: link} = panel_item, item, user) do
-    panel_open?(panel_item, item) and can_edit_tags?(link, user)
-  end
-
-  defp editable_tag_chip?(_panel_item, _item, _user), do: false
 
   defp personal_save_label(:saving), do: "Saving..."
   defp personal_save_label(:saved), do: "Saved"
@@ -1273,6 +1349,31 @@ defmodule SlinkWeb.Links.DefaultLive do
         class="mt-4 flex flex-wrap items-center justify-end gap-2"
       >
         <button
+          :if={@current_user}
+          id={"feed-panel-pin-toggle-#{@variant}"}
+          type="button"
+          phx-click={if(@item.pinned?, do: "unpin-link", else: "pin-link")}
+          phx-value-id={@item.id}
+          aria-pressed={to_string(@item.pinned?)}
+          aria-label={if(@item.pinned?, do: "Unpin link", else: "Pin link")}
+          title={
+            if(@item.pinned?,
+              do: "Unpin to remove this link from your Pinned list",
+              else: "Pin to keep this link in your Pinned list"
+            )
+          }
+          class={[
+            "inline-flex size-9 shrink-0 items-center justify-center rounded-lg border transition",
+            if(@item.pinned?,
+              do: "border-indigo-200 bg-indigo-50 text-indigo-700",
+              else:
+                "border-slate-200 text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+            )
+          ]}
+        >
+          <.icon name="hero-map-pin" class="size-4" />
+        </button>
+        <button
           :if={@in_list? == false and !@item.collected?}
           id={"feed-panel-collect-#{@variant}"}
           type="button"
@@ -1551,9 +1652,10 @@ defmodule SlinkWeb.Links.DefaultLive do
                     data-link-id={item.id}
                     data-link-url={item.link.url}
                     data-collected={to_string(item.collected?)}
+                    data-pinned={to_string(item.pinned?)}
                     data-user-link-id={item.my_user_link_id || ""}
                     data-can-edit-tags={to_string(can_edit_tags?(item.link, @current_user))}
-                    class="rounded-2xl border border-slate-200/80 bg-white p-5 transition hover:border-slate-300 hover:shadow-lg hover:shadow-slate-900/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2"
+                    class="rounded-2xl border border-slate-200/80 bg-white p-5 transition hover:border-indigo-200 hover:bg-indigo-50/40 hover:shadow-md hover:shadow-indigo-950/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2"
                   >
                     <div class="flex min-w-0 items-start gap-3">
                       <div
@@ -1593,6 +1695,31 @@ defmodule SlinkWeb.Links.DefaultLive do
                         id={"link-actions-#{item.id}"}
                         class="flex shrink-0 items-center gap-2"
                       >
+                        <button
+                          :if={@current_user}
+                          id={"pin-toggle-#{item.id}"}
+                          type="button"
+                          phx-click={if(item.pinned?, do: "unpin-link", else: "pin-link")}
+                          phx-value-id={item.id}
+                          aria-pressed={to_string(item.pinned?)}
+                          aria-label={if(item.pinned?, do: "Unpin link", else: "Pin link")}
+                          title={
+                            if(item.pinned?,
+                              do: "Unpin to remove this link from your Pinned list",
+                              else: "Pin to keep this link in your Pinned list"
+                            )
+                          }
+                          class={[
+                            "inline-flex size-9 shrink-0 items-center justify-center rounded-lg border transition",
+                            if(item.pinned?,
+                              do: "border-indigo-200 bg-indigo-50 text-indigo-700",
+                              else:
+                                "border-slate-200 text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+                            )
+                          ]}
+                        >
+                          <.icon name="hero-map-pin" class="size-4" />
+                        </button>
                         <button
                           :if={!item.collected?}
                           id={"collect-#{item.id}"}
@@ -1712,6 +1839,13 @@ defmodule SlinkWeb.Links.DefaultLive do
                         collected about {collected_date(item.my_collected_at)}
                       </time>
                       <span
+                        :if={item.pinned?}
+                        id={"compact-pinned-#{item.id}"}
+                        class="font-semibold text-indigo-700"
+                      >
+                        Pinned
+                      </span>
+                      <span
                         :if={item.private?}
                         class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600"
                       >
@@ -1757,7 +1891,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                           {tag.name}
                         </.link>
                         <button
-                          :if={editable_tag_chip?(@panel_item, item, @current_user)}
+                          :if={can_edit_tags?(item.link, @current_user)}
                           id={"remove-tag-#{item.id}-#{tag.id}"}
                           type="button"
                           phx-click="remove-tag"
@@ -2173,8 +2307,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                   id="uncollect-confirmation-description"
                   class="mt-2 text-sm leading-6 text-slate-600"
                 >
-                  This permanently deletes your private title and note. You can collect the link
-                  again later, but those details will not be restored.
+                  This clears the collection status. Your private title, note, and pin are kept.
                 </p>
               </div>
             </div>
@@ -2289,14 +2422,11 @@ defmodule SlinkWeb.Links.DefaultLive do
             restorePendingFocus() {
               if (!this.pendingFocus) return
               const panelRow = document.getElementById("feed-panel")?.closest("[data-link-id]")
-              if (!panelRow || panelRow.dataset.linkId !== this.pendingFocus.linkId) return
+              if (!panelRow || panelRow.dataset.linkId !== this.pendingFocus) return
 
-              const {linkId, field} = this.pendingFocus
+              const linkId = this.pendingFocus
               this.pendingFocus = null
-              const inputId = field === "note"
-                ? `personal-note-${linkId}`
-                : `add-tag-input-${linkId}`
-              this.focusInput(inputId, field === "note")
+              this.focusInput(`personal-note-${linkId}`, true)
             },
             closePanel() {
               if (document.getElementById("feed-panel")) this.pushEvent("close-panel", {})
@@ -2522,7 +2652,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                   window.open(row.dataset.linkUrl, "_blank", "noopener,noreferrer")
                   break
                 case "c":
-                  if (!row || row.dataset.collected === "true") return
+                  if (!row) return
                   event.preventDefault()
                   this.pushEvent("collect", {id: row.dataset.linkId})
                   break
@@ -2536,12 +2666,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                   const selectedRow = panelRow || row
                   if (!selectedRow || selectedRow.dataset.canEditTags !== "true") return
                   event.preventDefault()
-                  if (panelRow === selectedRow) {
-                    this.focusInput(`add-tag-input-${selectedRow.dataset.linkId}`)
-                  } else {
-                    this.pendingFocus = {linkId: selectedRow.dataset.linkId, field: "tag"}
-                    this.pushEvent("open-panel", {id: selectedRow.dataset.linkId})
-                  }
+                  this.focusInput(`add-tag-input-${selectedRow.dataset.linkId}`)
                   break
                 }
                 case "i": {
@@ -2552,7 +2677,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                   if (panelRow === selectedRow) {
                     this.focusInput(`personal-note-${selectedRow.dataset.linkId}`, true)
                   } else {
-                    this.pendingFocus = {linkId: selectedRow.dataset.linkId, field: "note"}
+                    this.pendingFocus = selectedRow.dataset.linkId
                     this.pushEvent("open-panel", {id: selectedRow.dataset.linkId})
                   }
                   break
@@ -2576,10 +2701,17 @@ defmodule SlinkWeb.Links.DefaultLive do
                 return
               }
 
-              if (event.target.closest("a, button, input, textarea, select, label")) return
               const row = event.target.closest("[data-link-id]")
               if (!row) return
 
+              if (event.target.closest("button[aria-controls='feed-panel']")) {
+                this.setActive(this.rows().indexOf(row))
+                return
+              }
+
+              if (event.target.closest("a, button, input, textarea, select, label")) return
+
+              this.setActive(this.rows().indexOf(row))
               const panelRow = document.getElementById("feed-panel")?.closest("[data-link-id]")
               if (panelRow !== row) this.pushEvent("open-panel", {id: row.dataset.linkId})
             },

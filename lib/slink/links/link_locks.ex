@@ -2,7 +2,7 @@ defmodule Slink.Links.LinkLocks do
   @moduledoc """
   Row-lock helpers shared by the collect, visibility, and delete flows.
 
-  Collecting a link and changing its visibility both take the same
+  Updating a user's link state and changing visibility both take the same
   `FOR UPDATE` lock on the link row. That serializes "someone is collecting"
   against "the submitter is making it private", so the reference count used for
   the visibility decision cannot change between the check and the write.
@@ -11,11 +11,11 @@ defmodule Slink.Links.LinkLocks do
   alias Slink.Repo
 
   @doc """
-  Locks the link row and reports whether `actor_id` may collect it.
+  Locks the link row and reports whether `actor_id` may create personal state for it.
 
-  Public links may be collected by anyone; private links only by their
-  submitter. Missing links are treated the same as private links for everyone
-  else, so collect requests never reveal whether a row exists.
+  Public links may receive personal state from anyone; private links only from
+  their submitter. Missing links are treated the same as private links for
+  everyone else, so requests never reveal whether a row exists.
   """
   @spec collectable?(String.t(), String.t() | nil) :: boolean()
   def collectable?(link_id, actor_id) do
@@ -49,7 +49,13 @@ defmodule Slink.Links.LinkLocks do
       %{rows: [_visibility]} ->
         %{rows: [[count]]} =
           Repo.query!(
-            "SELECT count(*) FROM user_links WHERE link_id = $1 AND user_id <> $2",
+            """
+            SELECT count(*)
+            FROM user_links
+            WHERE link_id = $1
+              AND user_id <> $2
+              AND collected_at IS NOT NULL
+            """,
             [Ecto.UUID.dump!(link_id), Ecto.UUID.dump!(submitter_id)]
           )
 

@@ -72,6 +72,51 @@ defmodule Slink.Links.UserLinkTest do
     assert second.title == "My title"
   end
 
+  test "a pinned personal link can be collected without losing its pin" do
+    alice = Fixtures.eligible_user_fixture("alice-pin-collect@example.com")
+    link = Fixtures.link_fixture(alice)
+    pinned_at = ~U[2026-02-01 00:00:00.000000Z]
+
+    pinned = Fixtures.pin_fixture(alice, link, %{pinned_at: pinned_at})
+    refute UserLink.collected?(alice, link.id)
+
+    assert {:ok, collected} = UserLink.collect(alice, link.id)
+
+    assert collected.id == pinned.id
+    assert %DateTime{} = collected.collected_at
+    assert collected.pinned_at == pinned_at
+    assert UserLink.collected?(alice, link.id)
+  end
+
+  test "pin/2 creates a personal row without collecting the link" do
+    alice = Fixtures.eligible_user_fixture("alice-pin-only@example.com")
+    link = Fixtures.link_fixture(alice)
+
+    assert {:ok, pinned} = UserLink.pin(alice, link.id)
+    assert %DateTime{} = pinned.pinned_at
+    assert pinned.collected_at == nil
+    refute UserLink.collected?(alice, link.id)
+
+    assert {:ok, repeated} = UserLink.pin(alice, link.id)
+    assert repeated.id == pinned.id
+    assert repeated.pinned_at == pinned.pinned_at
+  end
+
+  test "unpin/2 preserves collection state" do
+    alice = Fixtures.eligible_user_fixture("alice-unpin@example.com")
+    link = Fixtures.link_fixture(alice)
+    collection = Fixtures.collect_fixture(alice, link)
+    assert {:ok, pinned} = UserLink.pin(alice, link.id)
+
+    assert :ok = UserLink.unpin(alice, link.id)
+    assert {:ok, updated} = UserLink.fetch(alice, link.id)
+
+    assert updated.id == collection.id
+    assert updated.collected_at == collection.collected_at
+    assert updated.pinned_at == nil
+    assert pinned.id == updated.id
+  end
+
   test "title defaults to nil and falls back to the link title" do
     alice = Fixtures.eligible_user_fixture("alice-title-nil@example.com")
     link = Fixtures.link_fixture(alice, %{title: "Shared title"})
@@ -143,13 +188,14 @@ defmodule Slink.Links.UserLinkTest do
     assert Ash.read!(UserLink, domain: Slink.Links, authorize?: false) == []
   end
 
-  test "notes are private to the owner and only the owner may remove a collection" do
+  test "notes are private to the owner and only the owner may clear collection state" do
     alice = Fixtures.eligible_user_fixture("alice-note@example.com")
     bob = Fixtures.user_fixture("bob-note@example.com")
     admin = Fixtures.admin_user_fixture("admin-note@example.com")
 
     link = Fixtures.link_fixture(alice)
-    collection = Fixtures.collect_fixture(bob, link)
+    _collection = Fixtures.collect_fixture(bob, link)
+    assert {:ok, collection} = UserLink.pin(bob, link.id)
 
     assert {:ok, updated} =
              collection
@@ -176,18 +222,25 @@ defmodule Slink.Links.UserLinkTest do
     assert {:ok, %UserLink{}} = read_collection(link, bob, admin)
 
     assert {:error, _error} =
-             collection
-             |> Ash.Changeset.for_destroy(:uncollect, %{}, actor: alice)
-             |> Ash.destroy(domain: Slink.Links, actor: alice, authorize?: true)
+             updated
+             |> Ash.Changeset.for_update(:uncollect, %{}, actor: alice)
+             |> Ash.update(domain: Slink.Links, actor: alice, authorize?: true)
 
     assert {:ok, %UserLink{}} = read_collection(link, bob, bob)
 
-    assert :ok =
-             collection
-             |> Ash.Changeset.for_destroy(:uncollect, %{}, actor: bob)
-             |> Ash.destroy(domain: Slink.Links, actor: bob, authorize?: true)
+    assert {:ok, uncollected} =
+             updated
+             |> Ash.Changeset.for_update(:uncollect, %{}, actor: bob)
+             |> Ash.update(domain: Slink.Links, actor: bob, authorize?: true)
 
-    assert {:ok, nil} = read_collection(link, bob, bob)
+    assert is_nil(uncollected.collected_at)
+    assert uncollected.personal_note == "Read this later"
+
+    assert {:ok,
+            %UserLink{collected_at: nil, personal_note: "Read this later", pinned_at: pinned_at}} =
+             read_collection(link, bob, bob)
+
+    assert pinned_at == collection.pinned_at
   end
 
   defp collect(actor, link) do

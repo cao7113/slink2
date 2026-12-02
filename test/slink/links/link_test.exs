@@ -224,14 +224,27 @@ defmodule Slink.Links.LinkTest do
 
       assert {:ok, %UserLink{id: collection_id}} = read_collection(link, bob, bob)
       assert collection_id == collection.id
-      assert :ok = destroy_collection(collection_id, bob)
-      assert {:ok, nil} = read_collection(link, bob, bob)
+      assert :ok = uncollect(collection_id, bob)
+      assert {:ok, %UserLink{collected_at: nil}} = read_collection(link, bob, bob)
 
       assert {:ok, %Link{visibility: :private}} =
                update_link(link, :change_visibility, %{visibility: :private}, alice)
 
       assert {:ok, nil} = read_link(link, bob)
       assert {:ok, %Link{visibility: :private}} = read_link(link, alice)
+    end
+
+    test "a pin without collection does not block making a link private" do
+      alice = Fixtures.eligible_user_fixture("alice-pin-visibility@example.com")
+      bob = Fixtures.user_fixture("bob-pin-visibility@example.com")
+      link = Fixtures.link_fixture(alice)
+      _pin = Fixtures.pin_fixture(bob, link)
+
+      assert {:ok, %Link{visibility: :private}} =
+               update_link(link, :change_visibility, %{visibility: :private}, alice)
+
+      assert {:ok, %UserLink{collected_at: nil, pinned_at: %DateTime{}}} =
+               read_collection(link, bob, bob)
     end
 
     test "non-submitters cannot change visibility" do
@@ -328,11 +341,14 @@ defmodule Slink.Links.LinkTest do
     |> Ash.read_one(domain: Slink.Links, actor: reader, authorize?: true)
   end
 
-  defp destroy_collection(user_link_id, actor) do
+  defp uncollect(user_link_id, actor) do
     user_link = Ash.get!(UserLink, user_link_id, domain: Slink.Links, authorize?: false)
 
-    user_link
-    |> Ash.Changeset.for_destroy(:uncollect, %{}, actor: actor)
-    |> Ash.destroy(domain: Slink.Links, actor: actor, authorize?: true)
+    case user_link
+         |> Ash.Changeset.for_update(:uncollect, %{}, actor: actor)
+         |> Ash.update(domain: Slink.Links, actor: actor, authorize?: true) do
+      {:ok, _user_link} -> :ok
+      {:error, error} -> {:error, error}
+    end
   end
 end

@@ -80,6 +80,24 @@ defmodule Slink.LinksFixtures do
     end
   end
 
+  def pin_fixture(user, link, attrs \\ %{}) do
+    pinned_at = Map.get(attrs, :pinned_at)
+
+    changeset =
+      UserLink
+      |> Ash.Changeset.for_create(:pin, %{link_id: link.id}, actor: user)
+      |> then(fn changeset ->
+        if pinned_at do
+          Ash.Changeset.force_change_attribute(changeset, :pinned_at, pinned_at)
+        else
+          changeset
+        end
+      end)
+
+    {:ok, user_link} = Ash.create(changeset, domain: Slink.Links, actor: user, authorize?: true)
+    user_link
+  end
+
   def reload_link(link) do
     Ash.get!(Link, link.id, domain: Slink.Links, authorize?: false)
   end
