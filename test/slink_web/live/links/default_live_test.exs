@@ -178,7 +178,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
                "#pin-toggle-#{pinned_link.id}[title='Pin to keep this link in your Pinned list']"
              )
 
-      assert has_element?(view, "#pin-toggle-#{pinned_link.id} svg")
+      assert has_element?(view, "#pin-toggle-#{pinned_link.id} span.hero-map-pin")
 
       view |> element("#pin-toggle-#{pinned_link.id}") |> render_click()
 
@@ -187,7 +187,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
                "#pin-toggle-#{pinned_link.id}[title='Unpin to remove this link from your Pinned list']"
              )
 
-      assert has_element?(view, "#pin-toggle-#{pinned_link.id} svg")
+      assert has_element?(view, "#pin-toggle-#{pinned_link.id} span.hero-map-pin")
 
       assert has_element?(view, "#link-#{pinned_link.id}[data-pinned='true']")
       assert has_element?(view, "#link-#{pinned_link.id}[data-collected='false']")
