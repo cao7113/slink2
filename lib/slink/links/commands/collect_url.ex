@@ -43,8 +43,8 @@ defmodule Slink.Links.Commands.CollectUrl do
       `UserLink`: `:title`, `:personal_note`
 
   Returns the link summary plus the collector's `UserLink`. When the user has
-  already collected the link, the existing row is returned unchanged and
-  `action` is `:already_collected`.
+  already collected the link, its collection timestamp is refreshed without
+  overwriting its private title or note, and `action` is `:already_collected`.
   """
   @spec run(Slink.Accounts.User.t(), String.t(), keyword()) ::
           {:ok, result()} | {:error, term()}
@@ -80,8 +80,11 @@ defmodule Slink.Links.Commands.CollectUrl do
           {:ok, result(link, user_link, action)}
         end
 
-      {:ok, %Slink.Links.UserLink{collected_at: %DateTime{}} = user_link} ->
-        {:ok, result(link, user_link, :already_collected)}
+      {:ok, %Slink.Links.UserLink{collected_at: %DateTime{}}} ->
+        with {:ok, refreshed_user_link} <-
+               Links.collect_link(actor, link.id, user_link_opts(opts)) do
+          {:ok, result(link, refreshed_user_link, :already_collected)}
+        end
 
       {:ok, _personal_link} ->
         with {:ok, user_link} <- Links.collect_link(actor, link.id, user_link_opts(opts)) do

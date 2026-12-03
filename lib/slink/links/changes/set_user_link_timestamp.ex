@@ -25,7 +25,12 @@ defmodule Slink.Links.Changes.SetUserLinkTimestamp do
 
       :ensure ->
         Ash.Changeset.before_action(changeset, fn changeset ->
-          set_timestamp_if_collectable(changeset, attribute, context.actor)
+          set_timestamp_if_collectable(changeset, attribute, context.actor, :ensure)
+        end)
+
+      :refresh ->
+        Ash.Changeset.before_action(changeset, fn changeset ->
+          set_timestamp_if_collectable(changeset, attribute, context.actor, :refresh)
         end)
 
       :clear ->
@@ -33,14 +38,19 @@ defmodule Slink.Links.Changes.SetUserLinkTimestamp do
     end
   end
 
-  defp set_timestamp_if_collectable(changeset, attribute, actor) do
+  defp set_timestamp_if_collectable(changeset, attribute, actor, mode) do
     link_id = Ash.Changeset.get_data(changeset, :link_id)
     actor_id = actor && actor.id
 
     if LinkLocks.collectable?(link_id, actor_id) do
       case Slink.Links.UserLink.fetch(actor, link_id) do
         {:ok, user_link} when not is_nil(user_link) ->
-          timestamp = Map.get(user_link, attribute) || DateTime.utc_now()
+          timestamp =
+            case mode do
+              :ensure -> Map.get(user_link, attribute) || DateTime.utc_now()
+              :refresh -> DateTime.utc_now()
+            end
+
           Ash.Changeset.force_change_attribute(changeset, attribute, timestamp)
 
         {:ok, nil} ->

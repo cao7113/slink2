@@ -61,7 +61,7 @@ user_links
 - {link_id, user_id}
 - private_note  # 个人备注
 - title # 私有标题
-- collected_at # 收藏时间
+- collected_at # 最近收藏时间；重复 collect 会刷新
 - tags # 私有tag
 
 tags

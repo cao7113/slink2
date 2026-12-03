@@ -63,7 +63,7 @@ end
 | `my_user_link_id` | 当前用户的个人关系记录 ID；可存在但尚未收藏 |
 | `my_title` | `user_links.title`，私人标题覆盖 |
 | `my_note` | `user_links.personal_note` |
-| `my_collected_at` | 收藏时间 |
+| `my_collected_at` | 最近收藏时间；重复 collect 会刷新 |
 | `my_pinned_at` | 置顶时间 |
 | `collected?` | `my_collected_at != nil` |
 | `pinned?` | `my_pinned_at != nil` |
@@ -300,8 +300,9 @@ end
 | `c` | 收藏高亮行 |
 | `u` | 请求取消收藏高亮行；确认后清空收藏时间，保留其余个人状态 |
 
-对已收藏条目再次触发收藏（包括快捷键 `c`）时不重复写入，并通过右下角 flash
-告知用户该条目已收藏及其时间（`YYYY-MM-DD HH:mm`）。
+对已收藏条目再次触发收藏（包括快捷键 `c`）时会刷新 `collected_at`，使其在
+Collected 列表中移到顶部，并通过右下角 flash 告知用户最近收藏时间
+（`YYYY-MM-DD HH:mm`）。条目重排后高亮选择与可视区如何处理仍待定。
 
 取消收藏会先显示应用内确认对话框；确认后只清空 `collected_at`，保留置顶、私人标题及备注。
 `UserLink` 代表用户与链接的个人关系，不再等同于“已收藏”；`collected?` 和 `pinned?`

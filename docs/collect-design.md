@@ -38,12 +38,13 @@
 | 术语 | 层级 | 含义 | 代码位置 |
 |---|---|---|---|
 | **submit / 提交** | 平台公共层 | 向平台提交一条 URL，创建或维护公共 `Link`；需要提交资格 | `Link` 的 `:submit` action、`Links.submit_link/3`、`users.allow_submit_at` |
-| **collect / 收藏** | 个人层 | 把一条已存在的链接收进个人收藏，设置 `UserLink.collected_at`；登录即可 | `UserLink` 的 `:collect` action、`Links.collect_link/3` |
-| **pin / 置顶** | 个人层 | 设置 `UserLink.pinned_at`；不要求该链接已收藏 | `UserLink.pin`、`Links.pin_link/2` |
+| **collect / 个人收录（收藏亦可）** | 个人层 | 把一条已存在的链接收进自己的链接库，即个人收录；“收藏”也可接受。每次 collect（包括 re-collect）都会刷新最近收录时间 `UserLink.collected_at`，可将其移到 Collected 列表顶部；登录即可 | `UserLink` 的 `:collect` action、`Links.collect_link/3` |
+| **pin / 置顶** | 个人层 | 将链接加入个人 Pinned 列表，设置 `UserLink.pinned_at`；不要求该链接已收藏，且只影响 Pinned scope。re-pin 已置顶链接是幂等操作，不刷新时间；unpin 后再 pin 才会产生新的置顶时间 | `UserLink.pin`、`Links.pin_link/2` |
 | **collect-url / 按 URL 收录** | 复合用例 | 以 URL 为身份：URL 不存在则先 submit 再 collect，已存在则只 collect | `Commands.CollectUrl`、`POST /api/json/links/collect-url`、CLI `collect-url` |
 | **ensure_link_by_url / URL → Link 原语** | 领域原语 | 确保某个 URL 在平台上有 `Link`：规范化一次、按策略查找、必要时 submit、并发冲突复用 | `Links.ensure_link_by_url/3` → `{:ok, link, :created \| :already_existed}` |
 | **find_link_by_url / 只读查询** | 领域原语 | 同上但不创建；看不见的行（他人 private）等同于不存在 | `Links.find_link_by_url/2` → `{:ok, link \| nil}` |
-| **collected_at / 收藏时间** | 个人层字段 | `user_links.collected_at`，收藏发生时写入；导入场景可使用外部时间 | `UserLink.collected_at` |
+| **collected_at / 最近收藏时间** | 个人层字段 | `user_links.collected_at`，每次 collect（包括重复操作）都会刷新，用于收藏列表排序；为空表示未收藏 | `UserLink.collected_at` |
+| **pinned_at / 置顶时间** | 个人层字段 | `user_links.pinned_at`，记录当前置顶状态开始时间；已置顶时重复 pin 不刷新，unpin 后再 pin 会写入新的时间；为空表示未置顶 | `UserLink.pinned_at` |
 
 两条不变式：
 
@@ -61,6 +62,8 @@
   `:already_collected`）。两者不要混用词表。
 - **不再使用 `favor` 一词**（原 `favor_at` 已更名为 `collected_at`），也不要
   用 `save` 指代收藏。
+- `collect` 的中文优先使用“个人收录”（简称“收录”），“收藏”也可接受；它表示
+  加入用户自己的链接库，不同于平台层的 `submit / 提交`。
 
 ---
 
@@ -216,7 +219,7 @@ run(actor, url, opts)
        └─ collect_user_link(actor, link, created?, params)
             ├─ created? = true → 跳过状态查询，直接收藏
             ├─ Links.get_user_link(actor, link_id)
-            │    ├─ 已有 → 返回旧行，action: :already_collected
+            │    ├─ 已有 → 刷新 collected_at、保留私人字段，action: :already_collected
             │    └─ nil  → Links.collect_link(actor, link_id, user_link_opts)
             └─ 返回 result()
 ```
@@ -263,8 +266,9 @@ Commands.CollectUrl.run(actor, url,
   = `:collected`，之前已收藏 = `:already_collected`。
 - `:already_collected` 只是 UX 提示：预查询在 Link 行锁之外，并发下可能不准，
   不影响正确性。
-- 重复收藏返回的是**已有的旧行**，本次传入的 title / note 被静默忽略（如何显式
-  覆盖见第 14 节 D3）。
+- 重复收藏刷新 `collected_at`，使条目在「Collected」列表中回到顶部；本次传入的
+  title / note 仍被忽略，不覆盖已有私人字段（如何显式覆盖见第 14 节 D3）。
+- 页面内重复收藏导致条目重排后，当前高亮项与可视区的处理方式待定。
 - 返回普通 map，不泄漏 changeset；错误保持 Ash 错误类型，由适配器映射成 HTTP
   状态码，Command 里不出现 HTTP 概念。
 
@@ -331,8 +335,8 @@ policy 只有 `actor_present()`。
 
 关键规则：
 
-- **重复收藏永不隐式修改**：已收藏时只返回旧行，改动必须走 `update_user_link`
-  或 `update_link`。
+- **重复收藏不隐式修改私人字段**：已收藏时刷新 `collected_at`，但 title / note
+  仍须通过 `update_user_link` 显式修改。
 - **插件快捷键不写私人标题**：浏览器标题只是共享标题的初始建议。
 - **非 owner 不提供「改公开字段」**：UI 只展示「我的标题 / 我的备注」，后续可加
   「建议修改」（编辑请求）。

@@ -502,8 +502,22 @@ defmodule SlinkWeb.Links.DefaultLive do
 
   defp collect(socket, user, link_id) do
     case Links.get_user_link(user, link_id) do
-      {:ok, %UserLink{collected_at: %DateTime{} = collected_at}} ->
-        put_flash(socket, :info, "Already collected at #{panel_date(collected_at)}")
+      {:ok, %UserLink{collected_at: %DateTime{}}} ->
+        case Links.collect_link(user, link_id) do
+          {:ok, %UserLink{collected_at: %DateTime{} = collected_at}} ->
+            socket =
+              if socket.assigns.scope == :collected do
+                reload(socket, 0)
+              else
+                refresh_item(socket, user, link_id)
+              end
+
+            put_flash(socket, :info, "Collected again at #{panel_date(collected_at)}")
+
+          {:error, error} ->
+            log_failure("refresh collected link", error)
+            put_flash(socket, :error, "Could not collect this link. Please try again.")
+        end
 
       {:ok, _personal_link} ->
         collect_new(socket, user, link_id)

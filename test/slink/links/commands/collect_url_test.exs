@@ -80,6 +80,7 @@ defmodule Slink.Links.Commands.CollectUrlTest do
       assert second.title == "First title"
       # Shared title does not leak into the collector's private title.
       assert second.user_link.title == nil
+      assert DateTime.compare(second.user_link.collected_at, first.user_link.collected_at) == :gt
     end
 
     test "action is :collected when collecting an existing link for the first time" do
@@ -106,6 +107,7 @@ defmodule Slink.Links.Commands.CollectUrlTest do
       assert second.link_id == first.link_id
       assert second.action == :already_collected
       assert second.user_link.personal_note == "First note"
+      assert DateTime.compare(second.user_link.collected_at, first.user_link.collected_at) == :gt
 
       assert {:ok, user_link} =
                Slink.Links.UserLink

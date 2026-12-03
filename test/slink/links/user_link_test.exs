@@ -13,13 +13,15 @@ defmodule Slink.Links.UserLinkTest do
 
     link = Fixtures.link_fixture(alice)
 
-    first = Fixtures.collect_fixture(bob, link)
+    original_collected_at = ~U[2020-01-01 00:00:00.000000Z]
+    first = Fixtures.collect_fixture(bob, link, %{collected_at: original_collected_at})
     assert first.user_id == bob.id
     assert first.link_id == link.id
-    assert %DateTime{} = first.collected_at
+    assert first.collected_at == original_collected_at
 
-    second = Fixtures.collect_fixture(bob, link)
+    assert {:ok, second} = UserLink.collect(bob, link.id)
     assert second.id == first.id
+    assert DateTime.compare(second.collected_at, original_collected_at) == :gt
 
     rows = Ash.read!(UserLink, domain: Slink.Links, authorize?: false)
     assert length(rows) == 1
@@ -58,6 +60,7 @@ defmodule Slink.Links.UserLinkTest do
     assert {:ok, second} = UserLink.collect(alice, link.id, personal_note: "Second note")
     assert second.id == first.id
     assert second.personal_note == "First note"
+    assert DateTime.compare(second.collected_at, first.collected_at) == :gt
   end
 
   test "collect/3 stores an optional private title on first collection only" do

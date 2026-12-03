@@ -264,11 +264,13 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert user_link_id(user, link)
     end
 
-    test "collecting an already collected row reports its original time", %{conn: conn} do
+    test "collecting an already collected row refreshes its time", %{conn: conn} do
       author = Fixtures.eligible_user_fixture("default-recollect-author@example.com")
       user = Fixtures.user_fixture("default-recollect-user@example.com")
       link = Fixtures.link_fixture(author, %{title: "Already saved"})
-      collected_at = DateTime.add(DateTime.utc_now(), -3_600, :second)
+      other_link = Fixtures.link_fixture(author, %{title: "More recent"})
+      collected_at = DateTime.add(DateTime.utc_now(), -86_400, :second)
+      other_collected_at = DateTime.add(DateTime.utc_now(), -3_600, :second)
 
       _user_link =
         Fixtures.collect_fixture(user, link, %{
@@ -276,20 +278,28 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
           personal_note: "Keep this note"
         })
 
-      {:ok, view, _html} = signed_in(conn, user) |> live(~p"/")
+      Fixtures.collect_fixture(user, other_link, %{collected_at: other_collected_at})
+
+      {:ok, view, _html} =
+        signed_in(conn, user) |> live(~p"/?scope=collected&sort=collected")
+
+      assert rendered_link_ids(view) == ["link-#{other_link.id}", "link-#{link.id}"]
 
       view |> render_hook("collect", %{"id" => link.id})
+
+      assert {:ok, %UserLink{collected_at: refreshed_at, personal_note: "Keep this note"}} =
+               UserLink.fetch(user, link.id)
+
+      assert DateTime.compare(refreshed_at, collected_at) == :gt
+      assert rendered_link_ids(view) == ["link-#{link.id}", "link-#{other_link.id}"]
 
       assert has_element?(
                view,
                "#flash-info",
-               "Already collected at #{Calendar.strftime(collected_at, "%Y-%m-%d %H:%M")}"
+               "Collected again at #{Calendar.strftime(refreshed_at, "%Y-%m-%d %H:%M")}"
              )
 
       assert has_element?(view, "#flash-info.toast-bottom.toast-end")
-
-      assert {:ok, %UserLink{collected_at: ^collected_at, personal_note: "Keep this note"}} =
-               UserLink.fetch(user, link.id)
     end
 
     test "collecting from uncollected removes the row", %{conn: conn} do
@@ -1332,5 +1342,13 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
     UserLink
     |> Ash.Query.filter(link_id == ^link.id and user_id == ^user.id)
     |> Ash.read_one(domain: Slink.Links, authorize?: false)
+  end
+
+  defp rendered_link_ids(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#home-links [data-link-id]")
+    |> LazyHTML.attribute("id")
   end
 end

@@ -159,8 +159,8 @@ URL 不需要单独存列：`edit` 的 URL 从 `link_id` 关联得到；
 | `user_id` | uuid | |
 | `title` | text，可空 | 用户自己的标题覆盖；为空时展示回退到 `links.title` |
 | `personal_note` | text，可空 | 个人备注，纯文本，限制长度（建议 2000） |
-| `collected_at` | utc_datetime，可空 | 收藏时间；为空表示未收藏 |
-| `pinned_at` | utc_datetime，可空 | 置顶时间；为空表示未置顶 |
+| `collected_at` | utc_datetime，可空 | 最近收藏时间；每次 collect（包括重复操作）刷新；为空表示未收藏 |
+| `pinned_at` | utc_datetime，可空 | 当前置顶状态开始时间；已置顶时重复 pin 不刷新，取消后重新置顶会更新；为空表示未置顶 |
 | `inserted_at` / `updated_at` | utc_datetime | |
 
 约束：

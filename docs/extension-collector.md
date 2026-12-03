@@ -366,8 +366,8 @@ Authorization: Bearer slink_…
 - 顶层 `title` 是共享标题（`links.title`）；`user_link.title` 是可空的收藏者
   私人标题覆盖（见[收藏功能设计](collect-design.md)第 7 节）；为 `null` 时
   客户端回退使用顶层 `title`
-- `already_collected: true` 时 `user_link` 是**已存在的旧行**，本次传入的
-  title/note 不会覆盖
+- `already_collected: true` 时 `user_link` 是**已存在的行**；本次会刷新
+  `collected_at`，但传入的 title/note 不会覆盖已有值
 - `user_link` 为增量字段，当前插件只读取 `link_id/created/already_collected`
 - 即使已存在 / 已收藏也返回 2xx，保证重试安全
 - 通用 action 路由不渲染 `meta`，因此直接返回扁平 map，而不是标准

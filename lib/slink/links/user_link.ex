@@ -75,11 +75,11 @@ defmodule Slink.Links.UserLink do
     end
 
     update :mark_collected do
-      description "Marks an existing personal link as collected without overwriting its first timestamp."
+      description "Marks an existing personal link as collected and refreshes its last collection timestamp."
       require_atomic? false
       transaction? true
 
-      change {Slink.Links.Changes.SetUserLinkTimestamp, attribute: :collected_at, mode: :ensure}
+      change {Slink.Links.Changes.SetUserLinkTimestamp, attribute: :collected_at, mode: :refresh}
     end
 
     update :mark_pinned do
@@ -139,7 +139,8 @@ defmodule Slink.Links.UserLink do
     attribute :collected_at, :utc_datetime_usec do
       allow_nil? true
       public? true
-      description "When the link was collected; nil means the user has not collected it."
+
+      description "When the link was most recently collected; repeated collection refreshes it, and nil means it is not collected."
     end
 
     attribute :pinned_at, :utc_datetime_usec do
@@ -173,9 +174,9 @@ defmodule Slink.Links.UserLink do
   @doc """
   Collects an existing link for `actor`.
 
-  The operation is idempotent: collecting an already-collected link returns the
-  existing row and keeps its title and note. `:title` and `:personal_note` are
-  therefore only stored when the collection row is first created.
+  Re-collecting refreshes `collected_at` so the link moves to the top of the
+  collected feed, while keeping its existing title and note. `:title` and
+  `:personal_note` are only stored when the collection row is first created.
 
   `:title` is the collector's private override; it can be `nil`, in which case
   presentation falls back to the link's shared title.
@@ -193,7 +194,7 @@ defmodule Slink.Links.UserLink do
            __MODULE__
            |> Ash.Changeset.for_create(:collect, params, actor: actor)
            |> Ash.create(domain: Slink.Links, actor: actor) do
-      ensure_timestamp(user_link, actor, :collected_at, :mark_collected)
+      update_state(user_link, actor, :mark_collected)
     end
   end
 
