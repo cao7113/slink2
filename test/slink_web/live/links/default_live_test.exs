@@ -62,6 +62,8 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert has_element?(view, "#home-empty")
       assert has_element?(view, "#home-tags-empty")
       assert has_element?(view, "#home-sites-empty")
+      assert has_element?(view, "#home-tags-count", "0")
+      assert has_element?(view, "#home-sites-count", "0")
       refute has_element?(view, "#home-load-more")
     end
 
@@ -95,17 +97,54 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
         end
 
       oldest = List.first(links)
+      newest = List.last(links)
 
       {:ok, view, _html} = live(conn, ~p"/")
 
       refute has_element?(view, "#link-#{oldest.id}")
+      assert has_element?(view, "#home-links[data-page-size='20']")
+      assert has_element?(view, "#home-feed-loading[role='status']")
+      assert has_element?(view, "#link-number-#{newest.id}", "#1")
       assert has_element?(view, "#home-load-more")
 
       view |> element("#home-load-more") |> render_click()
 
       assert has_element?(view, "#link-#{oldest.id}")
+      assert has_element?(view, "#link-number-#{oldest.id}", "#25")
       refute has_element?(view, "#home-load-more")
       assert has_element?(view, "#home-feed-end[role='status']")
+    end
+
+    test "auto-loads at most three pages, then keeps manual pagination available", %{
+      conn: conn
+    } do
+      author = Fixtures.eligible_user_fixture("default-auto-pages@example.com")
+
+      links =
+        for index <- 1..101 do
+          Fixtures.link_fixture(author, %{title: "Auto-paged link #{index}"})
+        end
+
+      oldest = List.first(links)
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      assert has_element?(view, "#home-links[data-page-size='20'][data-auto-load-enabled='true']")
+
+      Enum.each(1..2, fn _ ->
+        view |> element("#home-links") |> render_hook("auto-load-more", %{})
+      end)
+
+      refute has_element?(view, "#link-#{oldest.id}")
+      assert has_element?(view, "#home-links[data-auto-load-enabled='false']")
+      assert has_element?(view, "#home-load-more")
+
+      view |> element("#home-links") |> render_hook("auto-load-more", %{})
+
+      refute has_element?(view, "#link-#{oldest.id}")
+
+      view |> element("#home-load-more") |> render_click()
+
+      assert has_element?(view, "#link-#{Enum.at(links, 21).id}")
     end
 
     test "identity scopes fall back to all", %{conn: conn} do
@@ -209,6 +248,24 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       assert {:ok, %UserLink{collected_at: nil, pinned_at: nil}} =
                UserLink.fetch(user, pinned_link.id)
+    end
+
+    test "sort direction toggles and remains in the URL when sort changes", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-sort-direction-author@example.com")
+      Fixtures.link_fixture(author, %{title: "Sortable"})
+
+      {:ok, view, _html} = live(conn, ~p"/?q=sortable")
+
+      assert has_element?(view, "#home-sort-direction[aria-label='Sort ascending']")
+
+      view |> element("#home-sort-direction") |> render_click()
+
+      assert_patch(view, ~p"/?direction=asc&q=sortable")
+      assert has_element?(view, "#home-sort-direction[aria-label='Sort descending']")
+
+      view |> element("#home-sort-submitted") |> render_click()
+
+      assert_patch(view, ~p"/?direction=asc&q=sortable&sort=submitted")
     end
 
     test "collected sort is only offered in the collected scope", %{conn: conn} do
@@ -1132,6 +1189,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
         live(conn, ~p"/?#{[tag: "Existing", site: "example.com", q: "no-match"]}")
 
       assert has_element?(view, ~s|#home-tags-tab-hot[aria-pressed="true"]|)
+      assert has_element?(view, "#home-tags-count", "2")
       assert has_element?(view, ~s|#home-tag-list a[aria-label="Filter by tag Sidebar"]|)
       assert has_element?(view, "#home-empty", "No matching links")
 
@@ -1173,6 +1231,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
         live(conn, ~p"/?#{[tag: "Existing", q: "no-match"]}")
 
       assert has_element?(view, ~s|#home-sites-tab-hot[aria-pressed="true"]|)
+      assert has_element?(view, "#home-sites-count", "1")
       assert has_element?(view, ~s|#home-site-list a[aria-label="Filter by site github.com"]|)
       assert has_element?(view, "#home-empty", "No matching links")
 

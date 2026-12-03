@@ -18,7 +18,8 @@ defmodule SlinkWeb.Links.DefaultLive do
   alias Slink.Links.Queries.Sidebar
   alias Slink.Links.UserLink
 
-  @page_size 24
+  @page_size 20
+  @auto_page_limit 3
 
   @impl true
   def mount(_params, _session, socket) do
@@ -26,13 +27,16 @@ defmodule SlinkWeb.Links.DefaultLive do
      socket
      |> assign(:page_title, "Links")
      |> assign(:page_size, @page_size)
+     |> assign(:auto_page_limit, @auto_page_limit)
      |> assign(:scope, :all)
      |> assign(:sort, :updated)
+     |> assign(:direction, :desc)
      |> assign(:page, 0)
      |> assign(:more?, false)
      |> assign(:load_error?, false)
      |> assign(:loaded?, false)
      |> assign(:loaded_ids, MapSet.new())
+     |> assign(:display_numbers, %{})
      |> assign(:panel_item, nil)
      |> assign(:panel_in_list?, false)
      |> assign(:pending_uncollect, nil)
@@ -59,11 +63,12 @@ defmodule SlinkWeb.Links.DefaultLive do
   @impl true
   def handle_params(params, _uri, socket) do
     # `?tab=` is deliberately ignored (F7): old links land on the default view.
-    %{scope: scope, sort: sort, tags: tags, site: site, q: q} =
+    %{scope: scope, sort: sort, direction: direction, tags: tags, site: site, q: q} =
       Feed.normalize(socket.assigns.current_user, params)
 
     list_changed? =
       scope != socket.assigns.scope or sort != socket.assigns.sort or
+        direction != socket.assigns.direction or
         tags != socket.assigns.tags or site != socket.assigns.site or
         q != socket.assigns.q
 
@@ -71,6 +76,7 @@ defmodule SlinkWeb.Links.DefaultLive do
       socket
       |> assign(:scope, scope)
       |> assign(:sort, sort)
+      |> assign(:direction, direction)
       |> assign(:tags, tags)
       |> assign(:site, site)
       |> assign(:q, q)
@@ -105,27 +111,18 @@ defmodule SlinkWeb.Links.DefaultLive do
 
   @impl true
   def handle_event("load-more", _params, socket) do
-    next_page = socket.assigns.page + 1
+    {:noreply, load_next_page(socket)}
+  end
 
-    case fetch(socket, next_page) do
-      {:ok, items, more?} ->
-        socket =
-          socket
-          |> assign(:page, next_page)
-          |> assign(:more?, more?)
-          |> assign(:load_error?, false)
-          |> assign(
-            :loaded_ids,
-            MapSet.union(socket.assigns.loaded_ids, MapSet.new(items, & &1.id))
-          )
-          |> stream(:links, items, at: -1)
+  def handle_event("auto-load-more", _params, socket) do
+    socket =
+      if auto_load_more?(socket) do
+        load_next_page(socket)
+      else
+        socket
+      end
 
-        {:noreply, refresh_panel_visibility(socket)}
-
-      {:error, error} ->
-        log_failure("load more links", error)
-        {:noreply, assign(socket, :load_error?, true)}
-    end
+    {:noreply, socket}
   end
 
   def handle_event("select-tag-tab", %{"tab" => "hot"}, socket) do
@@ -217,14 +214,20 @@ defmodule SlinkWeb.Links.DefaultLive do
     path =
       case socket.assigns.panel_item do
         %FeedItem{id: ^link_id} ->
-          feed_path(socket.assigns.scope, socket.assigns.sort, socket.assigns.filters)
+          feed_path(
+            socket.assigns.scope,
+            socket.assigns.sort,
+            socket.assigns.filters,
+            socket.assigns.direction
+          )
 
         _other ->
           panel_path(
             socket.assigns.scope,
             socket.assigns.sort,
             socket.assigns.filters,
-            link_id
+            link_id,
+            socket.assigns.direction
           )
       end
 
@@ -237,7 +240,13 @@ defmodule SlinkWeb.Links.DefaultLive do
     {:noreply,
      push_patch(
        socket,
-       to: feed_path(socket.assigns.scope, socket.assigns.sort, socket.assigns.filters)
+       to:
+         feed_path(
+           socket.assigns.scope,
+           socket.assigns.sort,
+           socket.assigns.filters,
+           socket.assigns.direction
+         )
      )}
   end
 
@@ -394,7 +403,13 @@ defmodule SlinkWeb.Links.DefaultLive do
     else
       {:noreply,
        push_patch(socket,
-         to: feed_path(socket.assigns.scope, socket.assigns.sort, filters),
+         to:
+           feed_path(
+             socket.assigns.scope,
+             socket.assigns.sort,
+             filters,
+             socket.assigns.direction
+           ),
          replace: replace?
        )}
     end
@@ -475,6 +490,7 @@ defmodule SlinkWeb.Links.DefaultLive do
         |> assign(:more?, more?)
         |> assign(:load_error?, false)
         |> assign(:loaded_ids, MapSet.new(items, & &1.id))
+        |> assign(:display_numbers, display_numbers(items, page))
         |> stream(:links, items, reset: true)
         |> refresh_panel_visibility()
 
@@ -485,17 +501,60 @@ defmodule SlinkWeb.Links.DefaultLive do
         |> assign(:more?, false)
         |> assign(:load_error?, true)
         |> assign(:loaded_ids, MapSet.new())
+        |> assign(:display_numbers, %{})
         |> stream(:links, [], reset: true)
         |> refresh_panel_visibility()
     end
   end
 
+  defp load_next_page(socket) do
+    if socket.assigns.more? and not socket.assigns.load_error? do
+      next_page = socket.assigns.page + 1
+
+      case fetch(socket, next_page) do
+        {:ok, items, more?} ->
+          socket
+          |> assign(:page, next_page)
+          |> assign(:more?, more?)
+          |> assign(:load_error?, false)
+          |> assign(
+            :loaded_ids,
+            MapSet.union(socket.assigns.loaded_ids, MapSet.new(items, & &1.id))
+          )
+          |> assign(
+            :display_numbers,
+            Map.merge(socket.assigns.display_numbers, display_numbers(items, next_page))
+          )
+          |> stream(:links, items, at: -1)
+          |> refresh_panel_visibility()
+
+        {:error, error} ->
+          log_failure("load more links", error)
+          assign(socket, :load_error?, true)
+      end
+    else
+      socket
+    end
+  end
+
+  defp auto_load_more?(socket) do
+    socket.assigns.more? and not socket.assigns.load_error? and
+      socket.assigns.page < socket.assigns.auto_page_limit - 1
+  end
+
+  defp display_numbers(items, page) do
+    items
+    |> Enum.with_index(page * @page_size + 1)
+    |> Map.new(fn {item, number} -> {item.id, number} end)
+  end
+
   defp fetch(socket, page) do
-    %{scope: scope, sort: sort, tags: tags, site: site, q: q} = socket.assigns
+    %{scope: scope, sort: sort, direction: direction, tags: tags, site: site, q: q} =
+      socket.assigns
 
     Feed.page(
       socket.assigns.current_user,
-      %{scope: scope, sort: sort, tags: tags, site: site, q: q, page: page},
+      %{scope: scope, sort: sort, direction: direction, tags: tags, site: site, q: q, page: page},
       page_size: @page_size
     )
   end
@@ -551,6 +610,7 @@ defmodule SlinkWeb.Links.DefaultLive do
         if socket.assigns.scope == :pinned do
           socket
           |> assign(:loaded_ids, MapSet.delete(socket.assigns.loaded_ids, link_id))
+          |> assign(:display_numbers, Map.delete(socket.assigns.display_numbers, link_id))
           |> stream_delete(:links, %{id: link_id})
           |> refresh_panel(user, link_id)
           |> put_flash(:info, "Unpinned")
@@ -572,6 +632,7 @@ defmodule SlinkWeb.Links.DefaultLive do
         socket.assigns.scope == :uncollected ->
           socket
           |> assign(:loaded_ids, MapSet.delete(socket.assigns.loaded_ids, link_id))
+          |> assign(:display_numbers, Map.delete(socket.assigns.display_numbers, link_id))
           |> stream_delete(:links, %{id: link_id})
           |> refresh_panel(user, link_id)
           |> put_flash(:info, "Collected")
@@ -595,6 +656,7 @@ defmodule SlinkWeb.Links.DefaultLive do
           socket.assigns.scope == :collected ->
             socket
             |> assign(:loaded_ids, MapSet.delete(socket.assigns.loaded_ids, link_id))
+            |> assign(:display_numbers, Map.delete(socket.assigns.display_numbers, link_id))
             |> stream_delete(:links, %{id: link_id})
             |> refresh_panel(user, link_id)
             |> put_flash(:info, "Uncollected")
@@ -861,22 +923,22 @@ defmodule SlinkWeb.Links.DefaultLive do
   defp available_sorts(:pinned), do: [:pinned]
   defp available_sorts(_scope), do: [:updated, :submitted]
 
-  defp scope_path(scope, filters) do
-    feed_path(scope, default_sort(scope), filters)
+  defp scope_path(scope, filters, direction) do
+    feed_path(scope, default_sort(scope), filters, direction)
   end
 
-  defp feed_path(scope, sort, filters) do
-    case list_params(scope, sort, filters) do
+  defp feed_path(scope, sort, filters, direction) do
+    case list_params(scope, sort, filters, direction) do
       [] -> ~p"/"
       params -> ~p"/?#{params}"
     end
   end
 
-  defp panel_path(scope, sort, filters, link_id) do
-    ~p"/?#{list_params(scope, sort, filters) ++ [link: link_id]}"
+  defp panel_path(scope, sort, filters, link_id, direction) do
+    ~p"/?#{list_params(scope, sort, filters, direction) ++ [link: link_id]}"
   end
 
-  defp list_params(scope, sort, filters) do
+  defp list_params(scope, sort, filters, direction) do
     filters = Map.new(filters)
 
     tag_param =
@@ -889,6 +951,7 @@ defmodule SlinkWeb.Links.DefaultLive do
     []
     |> maybe_param(:scope, scope != :all, to_string(scope))
     |> maybe_param(:sort, sort != default_sort(scope), to_string(sort))
+    |> maybe_param(:direction, direction != :desc, to_string(direction))
     |> maybe_param(:tag, not is_nil(tag_param), tag_param)
     |> maybe_param(:site, not is_nil(filters[:site]), filters[:site])
     |> maybe_param(:q, not is_nil(filters[:q]), filters[:q])
@@ -1135,6 +1198,7 @@ defmodule SlinkWeb.Links.DefaultLive do
   attr :current_user, :any, default: nil
   attr :scope, :atom, required: true
   attr :sort, :atom, required: true
+  attr :direction, :atom, default: :desc
   attr :filters, :map, required: true
   attr :variant, :atom, required: true
   attr :editing_link_id, :any, default: nil
@@ -1223,7 +1287,8 @@ defmodule SlinkWeb.Links.DefaultLive do
                 feed_path(
                   @scope,
                   @sort,
-                  put_filter(@filters, :site, item_host(@item))
+                  put_filter(@filters, :site, item_host(@item)),
+                  @direction
                 )
               }
               aria-label={"Filter by site #{item_host(@item)}"}
@@ -1272,7 +1337,8 @@ defmodule SlinkWeb.Links.DefaultLive do
                     @scope,
                     @sort,
                     toggle_tag_filter(@filters, tag.name),
-                    @item.id
+                    @item.id,
+                    @direction
                   )
                 }
                 aria-label={
@@ -1459,7 +1525,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                   <.link
                     :for={scope <- available_scopes(@current_user)}
                     id={"home-scope-#{scope}"}
-                    patch={scope_path(scope, @filters)}
+                    patch={scope_path(scope, @filters, @direction)}
                     aria-current={@scope == scope && "page"}
                     class={[
                       "rounded-full px-4 py-2 text-sm font-semibold transition",
@@ -1480,7 +1546,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                   <.link
                     :for={sort <- available_sorts(@scope)}
                     id={"home-sort-#{sort}"}
-                    patch={feed_path(@scope, sort, @filters)}
+                    patch={feed_path(@scope, sort, @filters, @direction)}
                     aria-current={@sort == sort && "page"}
                     class={[
                       "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition",
@@ -1491,6 +1557,27 @@ defmodule SlinkWeb.Links.DefaultLive do
                     ]}
                   >
                     {sort_label(sort)}
+                  </.link>
+                  <.link
+                    id="home-sort-direction"
+                    patch={
+                      feed_path(
+                        @scope,
+                        @sort,
+                        @filters,
+                        if(@direction == :desc, do: :asc, else: :desc)
+                      )
+                    }
+                    aria-label={
+                      if(@direction == :desc, do: "Sort ascending", else: "Sort descending")
+                    }
+                    title={if(@direction == :desc, do: "Sort ascending", else: "Sort descending")}
+                    class="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+                  >
+                    <.icon
+                      name={if(@direction == :desc, do: "hero-arrow-down", else: "hero-arrow-up")}
+                      class="size-4"
+                    />
                   </.link>
                   <span class="group relative ml-2 inline-flex">
                     <button
@@ -1560,7 +1647,14 @@ defmodule SlinkWeb.Links.DefaultLive do
                       tag: {tag}
                       <.link
                         id={"home-clear-tag-#{index}"}
-                        patch={feed_path(@scope, @sort, remove_tag_filter(@filters, tag))}
+                        patch={
+                          feed_path(
+                            @scope,
+                            @sort,
+                            remove_tag_filter(@filters, tag),
+                            @direction
+                          )
+                        }
                         class="text-indigo-500 transition hover:text-indigo-800"
                         aria-label={"Clear tag filter #{tag}"}
                       >
@@ -1576,7 +1670,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                     site: {@site}
                     <.link
                       id="home-clear-site"
-                      patch={feed_path(@scope, @sort, put_filter(@filters, :site, nil))}
+                      patch={feed_path(@scope, @sort, put_filter(@filters, :site, nil), @direction)}
                       class="text-indigo-500 transition hover:text-indigo-800"
                       aria-label="Clear site filter"
                     >
@@ -1591,7 +1685,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                     “{@q}”
                     <.link
                       id="home-clear-q"
-                      patch={feed_path(@scope, @sort, put_filter(@filters, :q, nil))}
+                      patch={feed_path(@scope, @sort, put_filter(@filters, :q, nil), @direction)}
                       class="text-indigo-500 transition hover:text-indigo-800"
                       aria-label="Clear search"
                     >
@@ -1601,7 +1695,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                   <.link
                     :if={active_filter_count(@filters) > 1}
                     id="home-clear-filters"
-                    patch={feed_path(@scope, @sort, empty_filters())}
+                    patch={feed_path(@scope, @sort, empty_filters(), @direction)}
                     class="rounded-full border border-slate-200 px-2 py-0.5 font-semibold text-slate-500 transition hover:bg-slate-50"
                   >
                     Clear all
@@ -1632,7 +1726,12 @@ defmodule SlinkWeb.Links.DefaultLive do
                   phx-update="stream"
                   phx-hook=".FeedKeys"
                   data-page-size={@page_size}
-                  class="mt-4 space-y-2.5"
+                  data-feed-page={@page}
+                  data-feed-load-error={to_string(@load_error?)}
+                  data-auto-load-enabled={
+                    to_string(@more? and not @load_error? and @page < @auto_page_limit - 1)
+                  }
+                  class="mt-3 space-y-1"
                 >
                   <div
                     :if={!@load_error?}
@@ -1652,7 +1751,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                     <.link
                       :if={filters_active?(@filters)}
                       id="home-clear-filters-empty"
-                      patch={feed_path(@scope, @sort, empty_filters())}
+                      patch={feed_path(@scope, @sort, empty_filters(), @direction)}
                       class="mt-4 inline-flex rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
                     >
                       Clear filters
@@ -1669,21 +1768,29 @@ defmodule SlinkWeb.Links.DefaultLive do
                     data-pinned={to_string(item.pinned?)}
                     data-user-link-id={item.my_user_link_id || ""}
                     data-can-edit-tags={to_string(can_edit_tags?(item.link, @current_user))}
-                    class="rounded-2xl border border-slate-200/80 bg-white p-5 transition hover:border-indigo-200 hover:bg-indigo-50/40 hover:shadow-md hover:shadow-indigo-950/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2"
+                    class="rounded-xl border border-slate-200/80 bg-white p-1 transition hover:border-indigo-200 hover:bg-indigo-50/40 hover:shadow-md hover:shadow-indigo-950/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2"
                   >
-                    <div class="flex min-w-0 items-start gap-3">
+                    <div class="flex min-w-0 items-center gap-2">
                       <div
                         id={"link-title-row-#{item.id}"}
-                        class="flex min-w-0 flex-1 items-start gap-2"
+                        class="flex min-w-0 flex-1 items-center gap-1.5"
                       >
+                        <span
+                          id={"link-number-#{item.id}"}
+                          data-feed-number
+                          class="mt-0.5 shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-500"
+                        >
+                          {"##{@display_numbers[item.id]}"}
+                        </span>
                         <h2 class={[
-                          "min-w-0 flex-1 break-words text-base font-semibold leading-6 text-slate-950",
-                          not panel_open?(@panel_item, item) && "line-clamp-2"
+                          "min-w-0 flex-1 break-words text-[15px] font-semibold leading-5 text-slate-950",
+                          not panel_open?(@panel_item, item) && "line-clamp-1"
                         ]}>
                           <a
                             href={item.link.url}
                             target="_blank"
                             rel="noopener noreferrer"
+                            title={item.display_title}
                             class="group transition hover:text-indigo-700"
                           >
                             {item.display_title}
@@ -1700,14 +1807,14 @@ defmodule SlinkWeb.Links.DefaultLive do
                           data-url={item.link.url}
                           aria-label="Copy link"
                           title="Copy link"
-                          class="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50"
+                          class="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition hover:bg-slate-50"
                         >
                           <.icon name="hero-clipboard-document" class="size-4" />
                         </button>
                       </div>
                       <div
                         id={"link-actions-#{item.id}"}
-                        class="flex shrink-0 items-center gap-2"
+                        class="flex shrink-0 items-center gap-1.5"
                       >
                         <button
                           :if={@current_user}
@@ -1724,7 +1831,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                             )
                           }
                           class={[
-                            "inline-flex size-9 shrink-0 items-center justify-center rounded-lg border transition",
+                            "inline-flex size-6 shrink-0 items-center justify-center rounded-md border transition",
                             if(item.pinned?,
                               do: "border-indigo-200 bg-indigo-50 text-indigo-700",
                               else:
@@ -1742,7 +1849,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                           phx-value-id={item.id}
                           aria-label="Collect link"
                           title="Collect"
-                          class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-slate-950 text-white transition hover:bg-indigo-700"
+                          class="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-slate-950 text-white transition hover:bg-indigo-700"
                         >
                           <.icon name="hero-bookmark" class="size-4" />
                         </button>
@@ -1755,7 +1862,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                           phx-value-link-id={item.id}
                           aria-label="Uncollect link"
                           title="Uncollect"
-                          class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                          class="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
                         >
                           <.icon name="hero-bookmark-slash" class="size-4" />
                         </button>
@@ -1780,7 +1887,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                               else: "Expand details"
                             )
                           }
-                          class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+                          class="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
                         >
                           <.icon
                             name={
@@ -1805,6 +1912,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                         current_user={@current_user}
                         scope={@scope}
                         sort={@sort}
+                        direction={@direction}
                         filters={@filters}
                         variant={:inline}
                         editing_link_id={@editing_link_id}
@@ -1816,130 +1924,146 @@ defmodule SlinkWeb.Links.DefaultLive do
 
                     <div
                       :if={!panel_open?(@panel_item, item)}
-                      id={"compact-meta-#{item.id}"}
-                      class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500"
+                      class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4 text-slate-500"
                     >
-                      <.link
-                        patch={
-                          feed_path(
-                            @scope,
-                            @sort,
-                            put_filter(@filters, :site, item_host(item))
-                          )
-                        }
-                        class="truncate transition hover:text-indigo-700 hover:underline"
-                      >
-                        {item_host(item)}
-                      </.link>
-                      <span class="text-slate-500">
-                        submitted about
-                        <time
-                          id={"submitted-at-#{item.id}"}
-                          datetime={DateTime.to_iso8601(item.link.inserted_at)}
-                          class="ml-1 text-slate-700"
-                        >
-                          {submitted_date(item.link.inserted_at)}
-                        </time>
-                      </span>
-                      <span :if={item.link.submitter_id} class="text-slate-500">
-                        by {submitter_short_id(item.link.submitter_id)}
-                      </span>
-                      <time
-                        :if={item.my_collected_at}
-                        id={"compact-collected-#{item.id}"}
-                        datetime={DateTime.to_iso8601(item.my_collected_at)}
-                        class="text-emerald-700"
-                      >
-                        collected about {collected_date(item.my_collected_at)}
-                      </time>
-                      <span
-                        :if={item.pinned?}
-                        id={"compact-pinned-#{item.id}"}
-                        class="font-semibold text-indigo-700"
-                      >
-                        Pinned
-                      </span>
-                      <span
-                        :if={item.private?}
-                        class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600"
-                      >
-                        Private
-                      </span>
-                    </div>
-
-                    <div
-                      :if={!panel_open?(@panel_item, item)}
-                      id={"compact-tags-#{item.id}"}
-                      class="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-2"
-                    >
-                      <span
-                        :for={tag <- item.link.tags}
-                        class="inline-flex items-center gap-1"
-                      >
+                      <div id={"compact-meta-#{item.id}"} class="contents">
                         <.link
-                          id={"tag-#{item.id}-#{tag.id}"}
                           patch={
                             feed_path(
                               @scope,
                               @sort,
-                              toggle_tag_filter(@filters, tag.name)
+                              put_filter(@filters, :site, item_host(item)),
+                              @direction
                             )
                           }
-                          aria-label={
-                            if(tag_selected?(@tags, tag.name),
-                              do: "Remove tag filter #{tag.name}",
-                              else: "Filter by tag #{tag.name}"
-                            )
-                          }
-                          aria-current={if(tag_selected?(@tags, tag.name), do: "true", else: nil)}
-                          data-selected={to_string(tag_selected?(@tags, tag.name))}
-                          class={[
-                            "rounded-full px-2.5 py-1 text-[11px] font-medium transition",
-                            if(tag_selected?(@tags, tag.name),
-                              do: "bg-indigo-100 text-indigo-800 ring-1 ring-inset ring-indigo-200",
-                              else:
-                                "bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"
-                            )
-                          ]}
+                          class="truncate transition hover:text-indigo-700 hover:underline"
                         >
-                          {tag.name}
+                          {item_host(item)}
                         </.link>
-                        <button
-                          :if={can_edit_tags?(item.link, @current_user)}
-                          id={"remove-tag-#{item.id}-#{tag.id}"}
-                          type="button"
-                          phx-click="remove-tag"
-                          phx-value-link-id={item.id}
-                          phx-value-tag-name={tag.name}
-                          aria-label={"Remove tag #{tag.name}"}
-                          class="inline-flex size-4 items-center justify-center rounded-full text-slate-500 transition hover:bg-rose-100 hover:text-rose-700"
+                        <span class="text-slate-500">
+                          submitted about
+                          <time
+                            id={"submitted-at-#{item.id}"}
+                            datetime={DateTime.to_iso8601(item.link.inserted_at)}
+                            class="ml-1 text-slate-700"
+                          >
+                            {submitted_date(item.link.inserted_at)}
+                          </time>
+                        </span>
+                        <span :if={item.link.submitter_id} class="text-slate-500">
+                          by {submitter_short_id(item.link.submitter_id)}
+                        </span>
+                        <time
+                          :if={item.my_collected_at}
+                          id={"compact-collected-#{item.id}"}
+                          datetime={DateTime.to_iso8601(item.my_collected_at)}
+                          class="text-emerald-700"
                         >
-                          <.icon name="hero-x-mark" class="size-3" />
-                        </button>
-                      </span>
-                      <.tag_editor
-                        :if={can_edit_tags?(item.link, @current_user)}
-                        item_id={item.id}
-                        tag_name={@tag_name}
-                      />
+                          collected about {collected_date(item.my_collected_at)}
+                        </time>
+                        <span
+                          :if={item.pinned?}
+                          id={"compact-pinned-#{item.id}"}
+                          class="font-semibold text-indigo-700"
+                        >
+                          Pinned
+                        </span>
+                        <span
+                          :if={item.private?}
+                          class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600"
+                        >
+                          Private
+                        </span>
+                      </div>
+
+                      <div id={"compact-tags-#{item.id}"} class="contents">
+                        <span
+                          :for={tag <- item.link.tags}
+                          class="inline-flex items-center gap-1"
+                        >
+                          <.link
+                            id={"tag-#{item.id}-#{tag.id}"}
+                            patch={
+                              feed_path(
+                                @scope,
+                                @sort,
+                                toggle_tag_filter(@filters, tag.name),
+                                @direction
+                              )
+                            }
+                            aria-label={
+                              if(tag_selected?(@tags, tag.name),
+                                do: "Remove tag filter #{tag.name}",
+                                else: "Filter by tag #{tag.name}"
+                              )
+                            }
+                            aria-current={if(tag_selected?(@tags, tag.name), do: "true", else: nil)}
+                            data-selected={to_string(tag_selected?(@tags, tag.name))}
+                            class={[
+                              "rounded-full px-2 py-0.5 text-[10px] font-medium leading-4 transition",
+                              if(tag_selected?(@tags, tag.name),
+                                do: "bg-indigo-100 text-indigo-800 ring-1 ring-inset ring-indigo-200",
+                                else:
+                                  "bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"
+                              )
+                            ]}
+                          >
+                            {tag.name}
+                          </.link>
+                          <button
+                            :if={can_edit_tags?(item.link, @current_user)}
+                            id={"remove-tag-#{item.id}-#{tag.id}"}
+                            type="button"
+                            phx-click="remove-tag"
+                            phx-value-link-id={item.id}
+                            phx-value-tag-name={tag.name}
+                            aria-label={"Remove tag #{tag.name}"}
+                            class="inline-flex size-4 items-center justify-center rounded-full text-slate-500 transition hover:bg-rose-100 hover:text-rose-700"
+                          >
+                            <.icon name="hero-x-mark" class="size-3" />
+                          </button>
+                        </span>
+                        <.tag_editor
+                          :if={can_edit_tags?(item.link, @current_user)}
+                          item_id={item.id}
+                          tag_name={@tag_name}
+                        />
+                      </div>
                     </div>
 
-                    <p
-                      :if={item.my_note && !panel_open?(@panel_item, item)}
-                      id={"compact-note-#{item.id}"}
-                      class="mt-2 line-clamp-2 rounded-r-lg border-l-2 border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 text-slate-600"
-                      title={item.my_note}
+                    <div
+                      :if={!panel_open?(@panel_item, item) and (item.my_note || item.link.desc)}
+                      class="mt-1 flex min-w-0 items-center gap-2 text-xs leading-4 text-slate-600"
                     >
-                      {item.my_note}
-                    </p>
+                      <p
+                        :if={item.my_note}
+                        id={"compact-note-#{item.id}"}
+                        class="min-w-0 flex-1 line-clamp-1 rounded-r-lg border-l-2 border-slate-200 bg-slate-50 px-2 py-0.5"
+                        title={item.my_note}
+                      >
+                        {item.my_note}
+                      </p>
 
-                    <p
-                      :if={item.link.desc && !panel_open?(@panel_item, item)}
-                      class="mt-3 text-sm leading-6 text-slate-600"
-                    >
-                      {item.link.desc}
-                    </p>
+                      <p
+                        :if={item.link.desc}
+                        class="min-w-0 flex-1 line-clamp-1"
+                        title={item.link.desc}
+                      >
+                        {item.link.desc}
+                      </p>
+                    </div>
                   </article>
+                </div>
+
+                <div
+                  id="home-feed-loading"
+                  phx-update="ignore"
+                  class="fixed inset-x-4 bottom-4 z-40 mx-auto hidden max-w-md items-center justify-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-4 text-sm font-medium text-indigo-800 shadow-lg shadow-indigo-950/15 sm:bottom-6"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span class="size-5 animate-spin rounded-full border-2 border-indigo-300 border-t-indigo-700"></span>
+                  Loading more links…
                 </div>
 
                 <div :if={@more? && !@load_error?} class="mt-8 flex justify-center">
@@ -1971,6 +2095,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                     current_user={@current_user}
                     scope={@scope}
                     sort={@sort}
+                    direction={@direction}
                     filters={@filters}
                     variant={:inline}
                     editing_link_id={@editing_link_id}
@@ -1990,11 +2115,23 @@ defmodule SlinkWeb.Links.DefaultLive do
           >
             <section
               id="home-tags"
+              phx-hook=".SidebarScrollbar"
               class="rounded-2xl border border-slate-200/80 bg-white p-5"
               aria-labelledby="home-tags-title"
             >
               <div class="flex items-center justify-between gap-3">
-                <h2 id="home-tags-title" class="text-sm font-semibold text-slate-950">Tags</h2>
+                <h2
+                  id="home-tags-title"
+                  class="flex items-center gap-2 text-sm font-semibold text-slate-950"
+                >
+                  Tags
+                  <span
+                    id="home-tags-count"
+                    class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500"
+                  >
+                    {length(@tag_summaries[@tag_tab])}
+                  </span>
+                </h2>
                 <div
                   id="home-tags-tabs"
                   class="inline-flex rounded-lg bg-slate-100 p-1"
@@ -2049,15 +2186,14 @@ defmodule SlinkWeb.Links.DefaultLive do
               <ul
                 :if={!@tag_load_error? and @tag_summaries[@tag_tab] != []}
                 id="home-tag-list"
-                class="mt-3 space-y-1"
+                class="mt-3 space-y-0.5 lg:max-h-[40vh] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
               >
-                <li
-                  :for={tag <- @tag_summaries[@tag_tab]}
-                  id={"home-tag-#{tag.id}"}
-                >
+                <li :for={tag <- @tag_summaries[@tag_tab]} id={"home-tag-#{tag.id}"}>
                   <.link
                     id={"home-tag-link-#{tag.id}"}
-                    patch={feed_path(@scope, @sort, toggle_tag_filter(@filters, tag.name))}
+                    patch={
+                      feed_path(@scope, @sort, toggle_tag_filter(@filters, tag.name), @direction)
+                    }
                     aria-label={
                       if(tag_selected?(@tags, tag.name),
                         do: "Remove tag filter #{tag.name}",
@@ -2086,12 +2222,22 @@ defmodule SlinkWeb.Links.DefaultLive do
 
             <section
               id="home-popular-sites"
+              phx-hook=".SidebarScrollbar"
               class="rounded-2xl border border-slate-200/80 bg-white p-5"
               aria-labelledby="home-popular-sites-title"
             >
               <div class="flex items-center justify-between gap-3">
-                <h2 id="home-popular-sites-title" class="text-sm font-semibold text-slate-950">
+                <h2
+                  id="home-popular-sites-title"
+                  class="flex items-center gap-2 text-sm font-semibold text-slate-950"
+                >
                   Sites
+                  <span
+                    id="home-sites-count"
+                    class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500"
+                  >
+                    {length(@site_summaries[@site_tab])}
+                  </span>
                 </h2>
                 <div
                   id="home-sites-tabs"
@@ -2147,12 +2293,14 @@ defmodule SlinkWeb.Links.DefaultLive do
               <ul
                 :if={!@site_load_error? and @site_summaries[@site_tab] != []}
                 id="home-site-list"
-                class="mt-3 space-y-1"
+                class="mt-3 space-y-0.5 lg:max-h-[30vh] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
               >
                 <li :for={site <- @site_summaries[@site_tab]} id={"home-site-#{site.id}"}>
                   <.link
                     id={"home-site-link-#{site.id}"}
-                    patch={feed_path(@scope, @sort, toggle_site_filter(@filters, site.host))}
+                    patch={
+                      feed_path(@scope, @sort, toggle_site_filter(@filters, site.host), @direction)
+                    }
                     aria-label={
                       if(@site == site.host,
                         do: "Clear site filter #{site.host}",
@@ -2346,6 +2494,28 @@ defmodule SlinkWeb.Links.DefaultLive do
           </div>
         </div>
 
+        <script :type={Phoenix.LiveView.ColocatedHook} name=".SidebarScrollbar">
+          export default {
+            mounted() {
+              this.updateScrollbar = () => {
+                const list = this.el.querySelector("ul")
+                this.el.dataset.scrollable = String(
+                  Boolean(list && list.scrollHeight > list.clientHeight)
+                )
+              }
+
+              this.updateScrollbar()
+              window.addEventListener("resize", this.updateScrollbar)
+            },
+            updated() {
+              this.updateScrollbar()
+            },
+            destroyed() {
+              window.removeEventListener("resize", this.updateScrollbar)
+            }
+          }
+        </script>
+
         <script :type={Phoenix.LiveView.ColocatedHook} name=".FeedKeys">
           export default {
             mounted() {
@@ -2358,19 +2528,47 @@ defmodule SlinkWeb.Links.DefaultLive do
               this.pointerPosition = null
               this.onKeydown = (event) => this.handleKeydown(event)
               this.onClick = (event) => this.handleClick(event)
+              this.lastScrollY = window.scrollY
+              this.loadingMore = false
+              this.loadingToken = 0
+              this.currentPage = Number(this.el.dataset.feedPage)
+              this.onScroll = () => {
+                const scrollY = window.scrollY
+                const scrollingDown = scrollY > this.lastScrollY
+                this.lastScrollY = scrollY
+                if (!scrollingDown || this.loadingMore || this.el.dataset.autoLoadEnabled !== "true") return
+
+                const rows = this.rows()
+                const lastRow = rows[rows.length - 1]
+                if (lastRow && lastRow.getBoundingClientRect().bottom <= window.innerHeight) {
+                  this.loadingMore = true
+                  this.showFeedLoading()
+                  this.pushEvent("auto-load-more", {})
+                }
+              }
               this.onMouseMove = (event) => {
                 this.pointerPosition = {x: event.clientX, y: event.clientY}
               }
+              this.numberRows()
               document.addEventListener("keydown", this.onKeydown)
               document.addEventListener("click", this.onClick)
               document.addEventListener("mousemove", this.onMouseMove)
+              window.addEventListener("scroll", this.onScroll, {passive: true})
             },
             destroyed() {
               document.removeEventListener("keydown", this.onKeydown)
               document.removeEventListener("click", this.onClick)
               document.removeEventListener("mousemove", this.onMouseMove)
+              window.removeEventListener("scroll", this.onScroll)
             },
             updated() {
+              this.numberRows()
+              const page = Number(this.el.dataset.feedPage)
+              if (page !== this.currentPage || this.el.dataset.feedLoadError === "true") {
+                this.currentPage = page
+                this.loadingMore = false
+                this.finishFeedLoading()
+              }
               const rows = this.rows()
               rows.forEach((row) => row.classList.remove("ring-2", "ring-indigo-400", "ring-offset-2"))
 
@@ -2407,6 +2605,35 @@ defmodule SlinkWeb.Links.DefaultLive do
             },
             rows() {
               return Array.from(this.el.querySelectorAll("[data-link-id]"))
+            },
+            numberRows() {
+              this.rows().forEach((row, index) => {
+                const number = row.querySelector("[data-feed-number]")
+                if (number) number.textContent = `#${index + 1}`
+              })
+            },
+            showFeedLoading() {
+              const loader = document.getElementById("home-feed-loading")
+              this.loadingStartedAt = Date.now()
+              this.loadingToken += 1
+              loader?.classList.remove("hidden")
+              loader?.classList.add("flex")
+              this.el.setAttribute("aria-busy", "true")
+            },
+            finishFeedLoading() {
+              const token = this.loadingToken
+              const hide = () => {
+                if (token !== this.loadingToken) return
+                const loader = document.getElementById("home-feed-loading")
+                loader?.classList.add("hidden")
+                loader?.classList.remove("flex")
+                this.el.removeAttribute("aria-busy")
+              }
+
+              const minimumVisibleMs = 350
+              const remainingMs = minimumVisibleMs - (Date.now() - this.loadingStartedAt)
+              if (remainingMs > 0) window.setTimeout(hide, remainingMs)
+              else hide()
             },
             activeRow() {
               return this.rows()[this.activeIndex]
@@ -2704,6 +2931,11 @@ defmodule SlinkWeb.Links.DefaultLive do
               }
             },
             handleClick(event) {
+              if (event.target.closest("#home-load-more") && !this.loadingMore) {
+                this.loadingMore = true
+                this.showFeedLoading()
+              }
+
               if (event.target.id === "feed-keys-help") {
                 this.toggleHelp()
                 return

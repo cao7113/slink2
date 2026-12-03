@@ -21,6 +21,35 @@
   display: none;
 }
 
+#home-tags[data-scrollable="true"] #home-tag-list,
+#home-popular-sites[data-scrollable="true"] #home-site-list {
+  scrollbar-color: #94a3b8 #f1f5f9;
+  scrollbar-width: thin;
+}
+
+#home-tags[data-scrollable="true"] #home-tag-list::-webkit-scrollbar,
+#home-popular-sites[data-scrollable="true"] #home-site-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+#home-tags[data-scrollable="true"] #home-tag-list::-webkit-scrollbar-track,
+#home-popular-sites[data-scrollable="true"] #home-site-list::-webkit-scrollbar-track {
+  border-radius: 9999px;
+  background: #f1f5f9;
+}
+
+#home-tags[data-scrollable="true"] #home-tag-list::-webkit-scrollbar-thumb,
+#home-popular-sites[data-scrollable="true"] #home-site-list::-webkit-scrollbar-thumb {
+  border: 2px solid #f1f5f9;
+  border-radius: 9999px;
+  background: #94a3b8;
+}
+
+#home-tags[data-scrollable="true"] #home-tag-list::-webkit-scrollbar-thumb:hover,
+#home-popular-sites[data-scrollable="true"] #home-site-list::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
 /* A Tailwind plugin that makes "hero-#{ICON}" classes available.
    The heroicons installation itself is managed by your mix.exs */
 @plugin "../vendor/heroicons";

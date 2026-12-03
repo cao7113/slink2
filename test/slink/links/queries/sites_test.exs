@@ -61,21 +61,21 @@ defmodule Slink.Links.Queries.SitesTest do
     assert Enum.at(summaries.latest, 0).latest_at == later
   end
 
-  test "site lists are capped at twenty entries" do
+  test "site lists are capped at fifteen entries" do
     author = Fixtures.eligible_user_fixture("site-summary-limit@example.com")
 
-    for index <- 1..21 do
+    for index <- 1..16 do
       host = "site-#{String.pad_leading(to_string(index), 2, "0")}.example"
       Fixtures.link_on_host_fixture(author, host)
     end
 
     assert {:ok, summaries} = Sites.list(nil)
-    assert length(summaries.hot) == 20
-    assert length(summaries.latest) == 20
+    assert length(summaries.hot) == 15
+    assert length(summaries.latest) == 15
 
     assert Enum.map(summaries.hot, & &1.host) ==
              for(
-               index <- 1..20,
+               index <- 1..15,
                do: "site-#{String.pad_leading(to_string(index), 2, "0")}.example"
              )
   end

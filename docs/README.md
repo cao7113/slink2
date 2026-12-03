@@ -12,6 +12,7 @@
 5. [用户认证](auth.md) —— Authx OIDC 接入
 6. [管理员与 AshAdmin](admin.md) —— 管理员授权与后台
 7. [浏览器插件](extension-collector.md) —— WXT 采集插件
+8. [旧版数据迁移方案](data-migration-plan.md) —— 仅导入旧链接及标签（待确认）
 
 ## 按主题
 
@@ -32,6 +33,7 @@
 | [url-title.md](url-title.md) | 已实现（2026-11-28） | 从 URL 推导默认标题的规则与 Ash 接入方案 |
 | [collect-design.md](collect-design.md) | v1.0（2026-11-29，P0–P2 已实现） | 收藏的分层约定、用例编排、接口契约与多入口映射（合并原 collect-architecture / collect-multi-entry / link-use-cases） |
 | [links-model-research.md](links-model-research.md) | 调研 | 竞品与模型调研记录 |
+| [data-migration-plan.md](data-migration-plan.md) | 待确认 | 旧版链接和标签的轻量导出/导入方案 |
 
 ### 认证与权限
 

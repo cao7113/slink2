@@ -25,7 +25,7 @@ defmodule Slink.Links.Queries.Feed do
   alias Slink.Links.Queries.FeedItem
   alias Slink.Links.UserLink
 
-  @default_page_size 24
+  @default_page_size 20
   @max_q_length 100
   @scopes [:all, :collected, :uncollected, :pinned, :mine]
   @scope_names %{
@@ -41,12 +41,14 @@ defmodule Slink.Links.Queries.Feed do
     "pinned" => :pinned,
     "submitted" => :submitted
   }
+  @directions [:asc, :desc]
+  @direction_names %{"asc" => :asc, "desc" => :desc}
 
   @doc """
   Normalizes feed URL params for the same actor.
 
-  Returns `%{scope, sort, tags, site, q}` with the same whitelist and fallbacks
-  as `page/3`, so UI controls and the query agree on what a param means.
+  Returns `%{scope, sort, direction, tags, site, q}` with the same whitelist
+  and fallbacks as `page/3`, so UI controls and the query agree on params.
   Blank tags/site/q are ignored; `site` is downcased and `q` is trimmed and
   capped at #{@max_q_length} characters. `tag` accepts a legacy single value
   or a list of selected tag names.
@@ -55,6 +57,7 @@ defmodule Slink.Links.Queries.Feed do
           %{
             scope: atom(),
             sort: atom(),
+            direction: :asc | :desc,
             tags: [String.t()],
             site: String.t() | nil,
             q: String.t() | nil
@@ -62,6 +65,7 @@ defmodule Slink.Links.Queries.Feed do
   def normalize(actor, params) do
     scope = normalize_scope(param(params, :scope), actor)
     sort = normalize_sort(param(params, :sort), scope)
+    direction = normalize_direction(param(params, :direction))
 
     tags =
       [param(params, :tag), param(params, :tags)]
@@ -71,6 +75,7 @@ defmodule Slink.Links.Queries.Feed do
     %{
       scope: scope,
       sort: sort,
+      direction: direction,
       tags: tags,
       site: normalize_site(param(params, :site)),
       q: normalize_q(param(params, :q))
@@ -82,7 +87,8 @@ defmodule Slink.Links.Queries.Feed do
 
   `params` accepts `:scope`, `:sort`, `:page`, `:tag` (a string or list),
   `:tags`, `:site` and `:q` (atom or string keys; unknown values fall back to
-  the scope defaults). All selected tags must match. `:sort` is
+  the scope defaults), and `:direction` (`:asc` or `:desc`, default `:desc`).
+  All selected tags must match. `:sort` is
   `:updated` (default), `:collected` (only valid with `:collected`),
   `:pinned` (only valid with `:pinned`) or `:submitted` (default for `:mine`).
   `:tag` matches a public tag name,
@@ -95,14 +101,16 @@ defmodule Slink.Links.Queries.Feed do
   @spec page(Slink.Accounts.User.t() | nil, map() | keyword(), keyword()) ::
           {:ok, [FeedItem.t()], boolean()} | {:error, term()}
   def page(actor, params \\ %{}, opts \\ []) do
-    %{scope: scope, sort: sort, tags: tags, site: site, q: q} = normalize(actor, params)
+    %{scope: scope, sort: sort, direction: direction, tags: tags, site: site, q: q} =
+      normalize(actor, params)
+
     page = normalize_page(param(params, :page))
     page_size = Keyword.get(opts, :page_size, @default_page_size)
 
     case scope do
-      :collected -> read_collected_page(actor, sort, tags, site, q, page, page_size)
-      :pinned -> read_pinned_page(actor, sort, tags, site, q, page, page_size)
-      _scope -> read_links_page(actor, scope, sort, tags, site, q, page, page_size)
+      :collected -> read_collected_page(actor, sort, direction, tags, site, q, page, page_size)
+      :pinned -> read_pinned_page(actor, sort, direction, tags, site, q, page, page_size)
+      _scope -> read_links_page(actor, scope, sort, direction, tags, site, q, page, page_size)
     end
   end
 
@@ -128,7 +136,7 @@ defmodule Slink.Links.Queries.Feed do
     end
   end
 
-  defp read_links_page(actor, scope, sort, tags, site, q, page, page_size) do
+  defp read_links_page(actor, scope, sort, direction, tags, site, q, page, page_size) do
     # Preparations run in `for_read/4`, so the actor must be present here (not
     # only on `Ash.read/2`) or `read_feed` would see a guest.
     query =
@@ -140,7 +148,7 @@ defmodule Slink.Links.Queries.Feed do
       )
       |> Ash.Query.load([:site, :tags])
       |> maybe_load_my_user_links(actor)
-      |> Ash.Query.sort(link_sort_keys(sort))
+      |> Ash.Query.sort(link_sort_keys(sort, direction), prepend?: true)
 
     with {:ok, links, more?} <- read_page(query, actor, page, page_size) do
       {:ok, Enum.map(links, &FeedItem.from_link(&1, actor, sort)), more?}
@@ -149,28 +157,28 @@ defmodule Slink.Links.Queries.Feed do
 
   # `sort=collected` is only meaningful on the actor's own rows, so this form
   # uses `UserLink` as the base and loads the shared side.
-  defp read_collected_page(actor, sort, tags, site, q, page, page_size) do
+  defp read_collected_page(actor, sort, direction, tags, site, q, page, page_size) do
     query =
       UserLink
       |> Ash.Query.filter(user_id == ^actor.id)
       |> Ash.Query.filter(not is_nil(collected_at))
       |> filter_collected(tags, site, q)
       |> Ash.Query.load(link: [:site, :tags])
-      |> Ash.Query.sort(user_link_sort_keys(sort))
+      |> Ash.Query.sort(user_link_sort_keys(sort, direction))
 
     with {:ok, user_links, more?} <- read_page(query, actor, page, page_size) do
       {:ok, Enum.map(user_links, &FeedItem.from_user_link(&1, actor, sort)), more?}
     end
   end
 
-  defp read_pinned_page(actor, sort, tags, site, q, page, page_size) do
+  defp read_pinned_page(actor, sort, direction, tags, site, q, page, page_size) do
     query =
       UserLink
       |> Ash.Query.filter(user_id == ^actor.id)
       |> Ash.Query.filter(not is_nil(pinned_at))
       |> filter_collected(tags, site, q)
       |> Ash.Query.load(link: [:site, :tags])
-      |> Ash.Query.sort(user_link_sort_keys(sort))
+      |> Ash.Query.sort(user_link_sort_keys(sort, direction))
 
     with {:ok, user_links, more?} <- read_page(query, actor, page, page_size) do
       {:ok, Enum.map(user_links, &FeedItem.from_user_link(&1, actor, sort)), more?}
@@ -198,15 +206,26 @@ defmodule Slink.Links.Queries.Feed do
     end
   end
 
-  defp link_sort_keys(:updated), do: [updated_at: :desc, id: :desc]
-  defp link_sort_keys(:submitted), do: [inserted_at: :desc, id: :desc]
-  # Not reachable: collected scope uses `read_collected_page/4`.
-  defp link_sort_keys(_sort), do: link_sort_keys(:updated)
+  defp link_sort_keys(:updated, direction),
+    do: [updated_at: direction, id: direction]
 
-  defp user_link_sort_keys(:collected), do: [collected_at: :desc, id: :desc]
-  defp user_link_sort_keys(:pinned), do: [pinned_at: :desc, id: :desc]
-  defp user_link_sort_keys(:updated), do: [{"link.updated_at", :desc}, {"link.id", :desc}]
-  defp user_link_sort_keys(:submitted), do: [{"link.inserted_at", :desc}, {"link.id", :desc}]
+  defp link_sort_keys(:submitted, direction),
+    do: [inserted_at: direction, id: direction]
+
+  # Not reachable: collected scope uses `read_collected_page/4`.
+  defp link_sort_keys(_sort, direction), do: link_sort_keys(:updated, direction)
+
+  defp user_link_sort_keys(:collected, direction),
+    do: [collected_at: direction, id: direction]
+
+  defp user_link_sort_keys(:pinned, direction),
+    do: [pinned_at: direction, id: direction]
+
+  defp user_link_sort_keys(:updated, direction),
+    do: [{"link.updated_at", direction}, {"link.id", direction}]
+
+  defp user_link_sort_keys(:submitted, direction),
+    do: [{"link.inserted_at", direction}, {"link.id", direction}]
 
   # Form B filters on the loaded shared side. `:collected` never reaches the
   # Link-based `read_feed`, so these mirror its tag/site/q filters through the
@@ -314,6 +333,13 @@ defmodule Slink.Links.Queries.Feed do
       _invalid_or_unavailable -> default_sort(scope)
     end
   end
+
+  defp normalize_direction(direction) when direction in @directions, do: direction
+
+  defp normalize_direction(direction) when is_binary(direction),
+    do: Map.get(@direction_names, direction, :desc)
+
+  defp normalize_direction(_direction), do: :desc
 
   defp coerce_sort(sort) when sort in [:updated, :collected, :pinned, :submitted], do: sort
   defp coerce_sort(sort) when is_binary(sort), do: Map.get(@sort_names, sort)

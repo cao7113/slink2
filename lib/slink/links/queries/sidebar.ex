@@ -8,7 +8,8 @@ defmodule Slink.Links.Queries.Sidebar do
 
   alias Slink.Links.Link
 
-  @limit 20
+  @tag_limit 20
+  @site_limit 15
   @batch_size 500
 
   @type tag_summary :: %{
@@ -139,21 +140,21 @@ defmodule Slink.Links.Queries.Sidebar do
 
   defp sort_summaries(summaries) do
     %{
-      tags: sort_entities(Map.values(summaries.tags), &tag_sort_name/1),
-      sites: sort_entities(Map.values(summaries.sites), &site_sort_name/1)
+      tags: sort_entities(Map.values(summaries.tags), &tag_sort_name/1, @tag_limit),
+      sites: sort_entities(Map.values(summaries.sites), &site_sort_name/1, @site_limit)
     }
   end
 
-  defp sort_entities(summaries, name_sorter) do
+  defp sort_entities(summaries, name_sorter, limit) do
     %{
       hot:
         summaries
         |> Enum.sort_by(&{-&1.link_count, name_sorter.(&1)})
-        |> Enum.take(@limit),
+        |> Enum.take(limit),
       latest:
         summaries
         |> Enum.sort(&latest_before?(&1, &2, name_sorter))
-        |> Enum.take(@limit)
+        |> Enum.take(limit)
     }
   end
 

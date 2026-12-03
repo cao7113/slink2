@@ -118,10 +118,13 @@ end
 
 | 值 | 排序键 | 备注 |
 |---|---|---|
-| `updated`（默认） | `updated_at desc, id desc` | 所有范围 |
-| `submitted` | `inserted_at desc, id desc` | `mine` 的默认 |
-| `collected` | `collected_at desc, id desc` | 仅 `collected` 范围；其他范围回落 |
-| `pinned` | `pinned_at desc, id desc` | 仅 `pinned` 范围；其他范围回落 |
+| `updated`（默认） | `updated_at` | 所有范围 |
+| `submitted` | `inserted_at` | `mine` 的默认 |
+| `collected` | `collected_at` | 仅 `collected` 范围；其他范围回落 |
+| `pinned` | `pinned_at` | 仅 `pinned` 范围；其他范围回落 |
+
+所有排序默认降序；同一排序值按 `id` 的相同方向稳定排序。工具栏的方向按钮可切换升序，
+升序通过 `direction=asc` 保存在 URL 中。
 
 ### 4.3 筛选
 
@@ -139,11 +142,13 @@ end
 
 ### 4.4 分页
 
-「加载更多」：`limit(page_size + 1)` 探测下一页，stream `at: -1` 追加；
-切换 scope/sort/筛选时 `reset: true` 重拉。`page` 只存在于 LiveView 内部，
-不写入 URL。`offset` 翻页期间插入新行可能重复/跳项，MVP 接受；keyset 分页
-未做。Feed 末尾显示已到底的提示；按 `n` 会将高亮向下移动一个页面，若目标行
-尚未加载则先加载下一页，未高亮时选中首条。
+每页默认 20 条，仅当当前页最后一条滚动到视窗底部时才加载下一页，不提前连续预取；
+最多自动加载前 3 页，之后仍可通过「Load more」手动继续。加载时在视窗底部显示明显的
+旋转指示和状态提示。切换 scope/sort/筛选时 `reset: true` 重拉。
+`page` 只存在于 LiveView 内部，不写入 URL。`offset` 翻页期间插入新行可能重复/跳项，
+MVP 接受；keyset 分页未做。每条目显示当前结果顺序编号（`#1` 起），随列表重载重新编号，
+不是持久链接 ID。Feed 末尾显示已到底的提示；按 `n` 会将高亮向下移动一个页面，
+若目标行尚未加载则先加载下一页，未高亮时选中首条。
 
 ## 5. URL 状态
 
@@ -151,6 +156,7 @@ end
 |---|---|---|---|
 | `scope` | `all` / `pinned` / `collected` / `uncollected` / `mine` | `all` | 回落 `all` |
 | `sort` | `updated` / `collected` / `pinned` / `submitted` | 按范围 | 回落范围默认 |
+| `direction` | `asc` / `desc` | `desc` | 回落 `desc` |
 | `tag` | 字符串或字符串列表 | 无 | 无匹配即空结果 |
 | `site` | host 字符串 | 无 | 同上 |
 | `q` | 字符串 | 无 | 空白视为无 |
@@ -159,7 +165,7 @@ end
 约定：
 
 - 参数**白名单归一化**，绝不把 query 直接塞进 filter；
-- 切换 scope/sort/tag/site/q → 重置分页并重拉；`link` 变化**只更新面板**；
+- 切换 scope/sort/direction/tag/site/q → 重置分页并重拉；`link` 变化**只更新面板**；
 - 一律 `push_patch`，前进/后退可用；scope/sort 切换保留 tag/site/q；
 - `?tab=` 一律忽略（F7），旧外链落到默认视图；
 - 登录回流依赖 `store_return_to`，`path + query_string` 原样保留。
@@ -181,7 +187,8 @@ end
 ```
 
 - 桌面布局为左侧筛选操作区与链接列表、右侧 Tags 和 Sites 区域；右侧栏滚动时保持在视口内，较窄屏幕改为单栏。
-- 首页顶部留白为 12px（窄屏）/16px（较宽屏）；桌面主栏与侧栏间距为 24px，条目间距为 10px，侧栏模块间距为 12px。
+- 首页顶部留白为 12px（窄屏）/16px（较宽屏）；桌面主栏与侧栏间距为 24px，条目间距收紧至 6px，
+  卡片使用紧凑内边距与单行标题/摘要，便于一屏浏览约 8 条；侧栏模块间距为 12px。
 - 筛选操作区（scope、sort、搜索与当前筛选 chips）在页面滚动时吸附于固定顶部导航下方。
   它仍处于正常文档流中；链接列表继续使用页面原生上下滚动，不创建独立滚动容器。
 - 筛选区与列表内容使用相同列宽；高亮行在上移或下移时会避开顶部导航和筛选区，始终滚入可视区域。
@@ -189,8 +196,9 @@ end
 - 游客：隐藏身份 scope 与 `collected` / `pinned` 排序；全局导航保留登录和 Extension 入口；
   点 Collect 跳登录。
 - 行：`#link-<id>`；悬浮时以浅靛蓝边框、微弱底色和柔和阴影提示可交互，不盖过高亮 ring。
-  收起时按顺序显示标题、host / 提交相对时间 / 提交者 ID 前 6 位 /
-  已收藏时的相对收录时间、标签、Personal note 摘要（无备注则省略）；host 与标签可点击筛选。
+  紧凑态标题、备注摘要与描述各限一行（悬停标题或摘要可查看完整内容），按顺序显示
+  host / 提交相对时间 / 提交者 ID 前 6 位 / 已收藏时的相对收录时间、标签、
+  Personal note 摘要（无备注则省略）；host 与标签可点击筛选。
 - 提交者或管理员在紧凑态也可添加、移除标签；`t` 聚焦当前条目的添加标签输入框，
   不为此展开详情。
 - Copy link 按钮紧邻标题链接；未收藏时书签图标、已收藏时划线书签图标与上下箭头
@@ -371,7 +379,7 @@ Collected 列表中移到顶部，并通过右下角 flash 告知用户最近收
   chips、右侧 Tags 排序与筛选、空状态、`?tab=` 忽略、数据属性与帮助入口。
 - `test/slink/links/queries/tags_test.exs`：标签计数、用户可见范围、最近关联时间排序、
   并列排序与前 20 项限制。
-- `test/slink/links/queries/sites_test.exs`：站点计数、用户可见范围、最近提交排序与前 20 项限制。
+- `test/slink/links/queries/sites_test.exs`：站点计数、用户可见范围、最近提交排序与前 15 项限制。
 - JS hooks 不进 ExUnit；以 `mix assets.build` + 手工浏览器验收（高亮、IME、
   焦点）。
 - 回归：导航、Admin/Dev、`/pages/*` 测试不受影响。
@@ -404,7 +412,8 @@ Collected 列表中移到顶部，并通过右下角 flash 告知用户最近收
 ## 11. 右侧 Tags 决策
 
 **状态：已实现。** 右侧 Tags 提供两个小 tab：`Hot tags`（默认）
-和 `Latest tags`。每项显示标签名和关联链接数，每个 tab 最多显示 20 项。
+和 `Latest tags`。每项显示标签名和关联链接数，每个 tab 最多显示 20 项；桌面端列表可独立滚动，
+标题显示当前条目数，内容溢出时显示细窄滚动条。
 
 - **Hot**：按关联链接数降序；数量相同时按标签名排序。
 - **Latest**：按标签最近一次关联到链接的时间降序；时间相同时按标签名排序。
@@ -434,7 +443,8 @@ URL 状态。查询与 LiveView 测试覆盖排序、计数、用户可见范围
 ## 12. 右侧 Sites
 
 **状态：初版已实现。** 参考 Tags，在右侧增加 `Hot sites`（默认）与 `Latest sites`
-两个 tab；每项显示 host 和关联链接数，每个 tab 最多显示 20 项。
+两个 tab；每项显示 host 和关联链接数，每个 tab 最多显示 15 项；桌面端列表可独立滚动，
+标题显示当前条目数，内容溢出时显示细窄滚动条。
 
 - **Hot**：按当前用户可见范围内的关联链接数降序；数量相同时按 host 排序。
 - **Latest**：按该站点最近提交的可见链接的 `links.inserted_at` 降序；时间相同时按

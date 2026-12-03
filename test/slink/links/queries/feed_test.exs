@@ -5,6 +5,7 @@ defmodule Slink.Links.Queries.FeedTest do
   alias Slink.Links.Queries.Feed
   alias Slink.Links.Queries.FeedItem
   alias Slink.LinksFixtures, as: Fixtures
+  alias Slink.Repo
 
   defp ids(items), do: items |> Enum.map(& &1.id) |> Enum.sort()
 
@@ -271,6 +272,11 @@ defmodule Slink.Links.Queries.FeedTest do
 
       assert Enum.map(items, & &1.id) == [newer.id, older.id]
       assert Enum.all?(items, &(&1.timestamp == &1.my_collected_at))
+
+      {ascending, _more?} =
+        feed!(user, %{scope: :collected, sort: :collected, direction: :asc})
+
+      assert Enum.map(ascending, & &1.id) == [older.id, newer.id]
     end
 
     test "sort=pinned orders by pinned_at descending" do
@@ -286,6 +292,47 @@ defmodule Slink.Links.Queries.FeedTest do
 
       assert Enum.map(items, & &1.id) == [newer.id, older.id]
       assert Enum.all?(items, &(&1.timestamp == &1.my_pinned_at))
+
+      {ascending, false} =
+        feed!(user, %{scope: :pinned, sort: :pinned, direction: :asc})
+
+      assert Enum.map(ascending, & &1.id) == [older.id, newer.id]
+    end
+
+    test "updated and submitted sorts honor ascending direction" do
+      author = Fixtures.eligible_user_fixture("feed-sort-direction-author@example.com")
+      older = Fixtures.link_fixture(author, %{title: "Earlier"})
+      newer = Fixtures.link_fixture(author, %{title: "Later"})
+      earlier_at = ~U[2025-01-01 00:00:00.000000Z]
+      later_at = ~U[2025-02-01 00:00:00.000000Z]
+
+      Repo.query!(
+        """
+        UPDATE links
+        SET inserted_at = $1, updated_at = $1
+        WHERE id = $2
+        """,
+        [earlier_at, Ecto.UUID.dump!(older.id)]
+      )
+
+      Repo.query!(
+        """
+        UPDATE links
+        SET inserted_at = $1, updated_at = $1
+        WHERE id = $2
+        """,
+        [later_at, Ecto.UUID.dump!(newer.id)]
+      )
+
+      {updated_desc, _more?} = feed!(nil, %{sort: :updated})
+      {updated_asc, _more?} = feed!(nil, %{sort: :updated, direction: :asc})
+      {submitted_desc, _more?} = feed!(nil, %{sort: :submitted})
+      {submitted_asc, _more?} = feed!(nil, %{sort: :submitted, direction: :asc})
+
+      assert Enum.map(updated_desc, & &1.id) == [newer.id, older.id]
+      assert Enum.map(updated_asc, & &1.id) == [older.id, newer.id]
+      assert Enum.map(submitted_desc, & &1.id) == [newer.id, older.id]
+      assert Enum.map(submitted_asc, & &1.id) == [older.id, newer.id]
     end
 
     test "collected scope supports sort=updated through the link relationship" do
@@ -302,15 +349,18 @@ defmodule Slink.Links.Queries.FeedTest do
   end
 
   describe "normalization and pagination" do
-    test "invalid scope and sort fall back to defaults" do
+    test "invalid scope, sort, and direction fall back to defaults" do
       author = Fixtures.eligible_user_fixture("feed-invalid-author@example.com")
       user = Fixtures.user_fixture("feed-invalid-user@example.com")
       link = Fixtures.link_fixture(author, %{title: "Visible"})
 
-      {items, _more?} = feed!(user, %{scope: :unknown, sort: :unknown})
+      {items, _more?} =
+        feed!(user, %{scope: :unknown, sort: :unknown, direction: :unknown})
 
       assert ids(items) == [link.id]
       assert hd(items).timestamp == link.updated_at
+      assert Feed.normalize(user, %{direction: :unknown}).direction == :desc
+      assert Feed.normalize(user, %{"direction" => "asc"}).direction == :asc
     end
 
     test "string parameters are accepted" do
