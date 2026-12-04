@@ -214,8 +214,8 @@ end
    - 固定扩展 ID / 回调地址说明折叠到「开发者」区块；
    - 打开 popup → 选择服务环境 → Authx 登录；
 3. **使用**
-   - 快捷键：macOS `⌘ + Shift + E`，其他平台 `Alt + Shift + S`
-     （可在 `chrome://extensions/shortcuts` 修改）；
+   - 快捷键：macOS `⌘ + E`，其他平台 `Alt + Shift + S`。如有冲突，可在
+     `chrome://extensions/shortcuts` 修改，或在 popup 中点击「修改快捷键」；
    - badge 含义：`…` 进行中、`✓` 成功、`!` 失败；
    - 收藏幂等：已存在则直接加入个人收藏；
    - 常见问题：本地证书（`slink2.s`）、生产 Authx 客户端未配置时的提示。

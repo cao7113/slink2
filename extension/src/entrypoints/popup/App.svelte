@@ -371,7 +371,7 @@
     <div class="shortcut-row">
       <span class="shortcut-label">快捷键</span>
       <kbd>{shortcut ?? '未设置'}</kbd>
-      <button class="text-button" type="button" onclick={openShortcutSettings}>修改</button>
+      <button class="text-button" type="button" onclick={openShortcutSettings}>修改快捷键</button>
     </div>
   </section>
 

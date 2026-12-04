@@ -487,7 +487,7 @@ export default defineConfig({
       'collect-link': {
         suggested_key: {
           default: 'Alt+Shift+S',
-          mac: 'Command+Shift+E',
+          mac: 'Command+E',
         },
         description: '收藏当前网页',
       },
@@ -511,8 +511,10 @@ export default defineConfig({
   回调：`https://oighpghbpdkkfkilbhkmiladpiohklae.chromiumapp.org/`
 - unpacked 构建使用 `WXT_UNPACKED=1 bun run build`；普通 `wxt build`/`zip`
   视为商店构建，不写 `key`。
-- 快捷键可以在 `chrome://extensions/shortcuts` 修改；popup 通过
-  `browser.commands.getAll()` 展示实际绑定。
+- 默认快捷键：macOS `Command+E`，其他平台 `Alt+Shift+S`。浏览器或其他扩展
+  可能占用快捷键；发生冲突时，可在 `chrome://extensions/shortcuts` 修改
+  Slink Collector 的快捷键。Popup 的「修改快捷键」按钮会打开该设置页；
+  popup 通过 `browser.commands.getAll()` 展示实际绑定。
 
 ### 6.3 环境与 API 基准地址
 

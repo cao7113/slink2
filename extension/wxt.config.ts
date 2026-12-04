@@ -65,7 +65,7 @@ export default defineConfig({
       'collect-link': {
         suggested_key: {
           default: 'Alt+Shift+S',
-          mac: 'Command+Shift+E',
+          mac: 'Command+E',
         },
         description: '收藏当前网页',
       },
