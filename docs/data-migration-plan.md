@@ -1,7 +1,7 @@
 # 旧版 Slink 链接与标签迁移方案
 
 > 文档类型：数据迁移方案
-> 状态：双 Mix 任务已实现并通过 dry-run；正式导入未执行。目标用户尚未指定
+> 状态：Mix 导入任务已通过 dry-run；release 命令可用于实际导入。正式导入未执行。
 > 范围：只迁移旧链接、链接时间戳、标签名称及链接-标签关系
 
 ## 1. 目标
@@ -75,23 +75,27 @@ mix slink.export_legacy \
 
 ## 4. Slink2 导入行为
 
-导入任务 `mix slink.import_legacy` 已实现，接受 JSON 文件路径、目标用户（email 或 UUID）和数据库名。目标数据库默认是 `slink2_dev`，也可用参数指定其他本地库。用户必须已存在且有链接提交权限；任务不得自动创建用户、授予提交资格或修改管理员权限。
+Mix 导入任务 `mix slink.import_legacy` 和 release 命令 `bin/import-legacy` 共用同一导入实现。文件路径必须指定；数据库默认使用当前应用 Repo 配置的数据库，也可显式指定。目标用户默认使用配置的 master 管理员，也可通过 email 或 UUID 显式指定。用户必须已存在；任务不会自动创建用户、授予提交资格或修改管理员权限。
 
 默认只做 dry-run，只有加 `--execute` 才会写库：
 
 ```sh
 mix slink.import_legacy \
-  --file _local/slink/_local/slink-links.json \
-  --user admin@l.h
+  --file _local/slink/_local/slink-links.json
 
 mix slink.import_legacy \
   --file _local/slink/_local/slink-links.json \
-  --user admin@l.h \
-  --database slink2_dev \
   --execute
 ```
 
-`--database` 可指定其他本地 Slink2 数据库；任务仅允许在 dev 环境运行，并拒绝把旧源库名作为导入目标。
+release 命令默认执行导入；追加 `--dry-run` 只预检。它支持 `--user EMAIL_OR_UUID` 和 `--database NAME`，默认仍使用 master 用户及当前应用数据库：
+
+```sh
+bin/import-legacy _local/slink-links.json --dry-run
+bin/import-legacy _local/slink-links.json --user admin@l.h --database slink2_prod
+```
+
+两种入口都会拒绝把旧源库名作为目标，并检查实际连接的数据库和 schema 版本。显式指定数据库时，还会核对实际连接的库名是否与参数一致。
 
 每条非冲突数据通过 `Slink.Links.submit_link/3` 以该用户作为 actor 创建，传入旧 `title`、`url` 和 `tag_names`。因此仍遵守新版提交资格、URL 校验、URL 规范化、站点派生和标签处理规则。
 

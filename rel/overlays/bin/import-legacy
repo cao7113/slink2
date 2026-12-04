@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -lt 1 ]; then
+	echo "Usage: $0 <json-file> [--user EMAIL_OR_UUID] [--database NAME] [--dry-run]" >&2
+	exit 64
+fi
+
+if [ ! -f "$1" ] || [ ! -r "$1" ]; then
+	echo "File does not exist or is not readable: $1" >&2
+	exit 1
+fi
+
+FILE="$(cd -P -- "$(dirname -- "$1")" && printf '%s/%s' "$(pwd -P)" "$(basename -- "$1")")"
+shift
+
+DATABASE=""
+USER=""
+DRY_RUN="false"
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--database)
+			if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+				echo "--database requires a name" >&2
+				exit 64
+			fi
+			DATABASE="$2"
+			shift 2
+			;;
+		--user)
+			if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+				echo "--user requires an email or UUID" >&2
+				exit 64
+			fi
+			USER="$2"
+			shift 2
+			;;
+		--dry-run)
+			DRY_RUN="true"
+			shift
+			;;
+		*)
+			echo "Unexpected argument: $1" >&2
+			exit 64
+			;;
+	esac
+done
+
+export SLINK_LEGACY_IMPORT_FILE="$FILE"
+export SLINK_LEGACY_IMPORT_DATABASE="$DATABASE"
+export SLINK_LEGACY_IMPORT_USER="$USER"
+export SLINK_LEGACY_IMPORT_DRY_RUN="$DRY_RUN"
+
+cd -P -- "$(dirname -- "$0")"
+exec ./slink eval '
+  file = System.fetch_env!("SLINK_LEGACY_IMPORT_FILE")
+  database =
+    case System.get_env("SLINK_LEGACY_IMPORT_DATABASE") do
+      "" -> nil
+      value -> value
+    end
+
+  user =
+    case System.get_env("SLINK_LEGACY_IMPORT_USER") do
+      "" -> nil
+      value -> value
+    end
+  mode = if System.get_env("SLINK_LEGACY_IMPORT_DRY_RUN") == "true", do: :dry_run, else: :execute
+
+  case Slink.Ops.LegacyImport.run(file, database: database, user: user, mode: mode) do
+    {:ok, result} -> IO.inspect(result)
+    {:error, reason} -> raise "Legacy import failed: #{inspect(reason)}"
+  end
+'

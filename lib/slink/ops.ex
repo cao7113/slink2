@@ -18,7 +18,7 @@ defmodule Slink.Ops do
 
   Returns `{:ok, admin}` on success, or `{:error, reason}` on failure.
   """
-  def bootstrap_admin(user_ref) when is_binary(user_ref) do
+  def bootstrap_admin(user_ref) do
     with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(user_ref) do
       Admins.bootstrap_admin(user)
     else
@@ -27,11 +27,14 @@ defmodule Slink.Ops do
     end
   end
 
-  def bootstrap_admin(_user_ref), do: {:error, :user_not_found}
-
   def bootstrap_master_admin do
-    Admins.master_email()
-    |> bootstrap_admin()
+    with master when not is_nil(master) <- Admins.master(),
+         {:ok, _admin} <- bootstrap_admin(master) do
+      grant_submit_access(master)
+    else
+      nil -> {:error, :invalid_master}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   @doc """
@@ -40,20 +43,16 @@ defmodule Slink.Ops do
   Records the grant time in `allow_submit_at`. Returns `{:ok, user}` or
   `{:error, reason}`.
   """
-  def grant_submit_access(user_ref) when is_binary(user_ref) do
+  def grant_submit_access(user_ref) do
     update_submit_access(user_ref, :grant_submit_access)
   end
-
-  def grant_submit_access(_user_ref), do: {:error, :user_not_found}
 
   @doc """
   Revokes link submission access by clearing `allow_submit_at`.
   """
-  def revoke_submit_access(user_ref) when is_binary(user_ref) do
+  def revoke_submit_access(user_ref) do
     update_submit_access(user_ref, :revoke_submit_access)
   end
-
-  def revoke_submit_access(_user_ref), do: {:error, :user_not_found}
 
   ## Links
 

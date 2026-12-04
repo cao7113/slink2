@@ -2,7 +2,6 @@ defmodule Mix.Tasks.Dev.Admin do
   use Mix.Task
 
   alias Slink.Ops
-  alias Slink.Admins
 
   @shortdoc "Bootstraps the master administrator"
 
@@ -15,6 +14,5 @@ defmodule Mix.Tasks.Dev.Admin do
     end
 
     Ops.bootstrap_master_admin()
-    Ops.grant_submit_access(Admins.master())
   end
 end

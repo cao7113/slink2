@@ -33,6 +33,16 @@ defmodule Slink.Ops.LegacyImportTest do
              LegacyImport.prepare(data)
   end
 
+  test "requires a file and rejects invalid or blocked database overrides" do
+    assert {:error, :missing_file} = LegacyImport.run("  ")
+
+    assert {:error, :invalid_database_name} =
+             LegacyImport.run("export.json", database: "bad-name")
+
+    assert {:error, :blocked_source_database} =
+             LegacyImport.run("export.json", database: "slink_prod_fly_20261203062643")
+  end
+
   defp export_data do
     %{
       "version" => 1,
