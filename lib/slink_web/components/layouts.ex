@@ -52,9 +52,20 @@ defmodule SlinkWeb.Layouts do
         aria-label="Main navigation"
         class="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8"
       >
-        <a href="/" class="flex items-center gap-2.5" aria-label="Slink home">
-          <img src={~p"/images/slink.svg"} alt="" class="size-9 rounded-xl" />
-          <span class="text-lg font-semibold tracking-tight text-slate-950">slink2</span>
+        <a href="/" class="group flex items-center gap-3" aria-label="Slink home">
+          <img
+            src={~p"/images/slink.svg"}
+            alt=""
+            class="size-10 rounded-xl shadow-sm transition-transform duration-200 group-hover:scale-105"
+          />
+          <span class="flex flex-col">
+            <span class="text-xl font-bold leading-none tracking-[-0.055em] text-slate-950">
+              Slink
+            </span>
+            <span class="mt-1 text-[8px] font-semibold tracking-[0.12em] text-slate-500">
+              Collect super links you love
+            </span>
+          </span>
         </a>
         <div class="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 sm:gap-6">
           <a
