@@ -6,6 +6,8 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
   require Ash.Query
 
+  alias Slink.Links.Link
+  alias Slink.Links.Site
   alias Slink.Links.UserLink
   alias Slink.LinksFixtures, as: Fixtures
 
@@ -20,6 +22,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       {:ok, view, _html} = live(conn, ~p"/")
 
       assert has_element?(view, "#link-#{public.id}")
+      refute has_element?(view, "#delete-link-#{public.id}")
 
       assert has_element?(
                view,
@@ -33,6 +36,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       refute has_element?(view, "#link-#{private.id}")
       assert has_element?(view, "#sign-in-link")
+      refute has_element?(view, "#pinned-toolbar")
       refute has_element?(view, "#home-sign-in-link")
       refute has_element?(view, "#home-extension-link")
       assert has_element?(view, "#home-toolbar.sticky")
@@ -221,6 +225,9 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       view |> element("#pin-toggle-#{pinned_link.id}") |> render_click()
 
+      assert has_element?(view, "#pinned-toolbar-link-#{pinned_link.id}")
+      assert has_element?(view, "#pinned-toolbar-unpin-#{pinned_link.id}")
+
       assert has_element?(
                view,
                "#pin-toggle-#{pinned_link.id}[title='Unpin to remove this link from your Pinned list']"
@@ -243,11 +250,105 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       view |> element("#pin-toggle-#{pinned_link.id}") |> render_click()
 
+      refute has_element?(view, "#pinned-toolbar-link-#{pinned_link.id}")
+      refute has_element?(view, "#pinned-toolbar-unpin-#{pinned_link.id}")
       refute has_element?(view, "#link-#{pinned_link.id}")
       assert has_element?(view, "#home-empty")
 
       assert {:ok, %UserLink{collected_at: nil, pinned_at: nil}} =
                UserLink.fetch(user, pinned_link.id)
+    end
+
+    test "pinned toolbar shows at most 20 links and links to the full pinned list", %{
+      conn: conn
+    } do
+      author = Fixtures.eligible_user_fixture("default-toolbar-author@example.com")
+      user = Fixtures.user_fixture("default-toolbar-user@example.com")
+      now = DateTime.utc_now()
+
+      links =
+        for index <- 1..21 do
+          link = Fixtures.link_fixture(author, %{title: "Toolbar link #{index}"})
+
+          Fixtures.pin_fixture(user, link, %{
+            pinned_at: DateTime.add(now, -index, :second)
+          })
+
+          link
+        end
+
+      {:ok, view, _html} = signed_in(conn, user) |> live(~p"/")
+
+      for link <- Enum.take(links, 20) do
+        assert has_element?(
+                 view,
+                 "#pinned-toolbar-link-#{link.id}[href='#{link.url}'][target='_blank']"
+               )
+      end
+
+      overflow_link = List.last(links)
+      refute has_element?(view, "#pinned-toolbar-link-#{overflow_link.id}")
+      assert has_element?(view, "#pinned-toolbar-more[href='/?scope=pinned']", "View all")
+      first_link_id = List.first(links).id
+      assert has_element?(view, "#pinned-toolbar-link-#{first_link_id} span.hero-link")
+      refute has_element?(view, "#pinned-toolbar-favicon-#{first_link_id}")
+    end
+
+    test "pinned toolbar icon opens the list and labels use the private title", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-toolbar-title-author@example.com")
+      user = Fixtures.user_fixture("default-toolbar-title-user@example.com")
+      admin = Fixtures.admin_user_fixture("default-toolbar-title-admin@example.com")
+      shared_title = "Shared title"
+      private_title = "My private bookmark title that should be truncated"
+      link = Fixtures.link_fixture(author, %{title: shared_title})
+      site = Ash.get!(Site, link.site_id, domain: Slink.Links, actor: admin)
+
+      assert {:ok, _site} =
+               site
+               |> Ash.Changeset.for_update(
+                 :update,
+                 %{favicon_url: "https://example.com/favicon.ico"},
+                 actor: admin
+               )
+               |> Ash.update(domain: Slink.Links, actor: admin)
+
+      Fixtures.collect_fixture(user, link, %{title: private_title})
+      assert {:ok, _user_link} = Slink.Links.pin_link(user, link.id)
+
+      {:ok, view, _html} = signed_in(conn, user) |> live(~p"/")
+
+      assert has_element?(
+               view,
+               "#pinned-toolbar-home[href='/?scope=pinned'][title='Pin to keep this link in your Pinned list']"
+             )
+
+      assert has_element?(
+               view,
+               "#pinned-toolbar-link-#{link.id} span.min-w-0.truncate",
+               private_title
+             )
+
+      assert has_element?(
+               view,
+               "#pinned-toolbar-favicon-#{link.id}[src='https://example.com/favicon.ico'][phx-update='ignore']"
+             )
+
+      refute has_element?(view, "#pinned-toolbar-link-#{link.id}", shared_title)
+    end
+
+    test "pinned toolbar can unpin a link directly", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-toolbar-unpin-author@example.com")
+      user = Fixtures.user_fixture("default-toolbar-unpin-user@example.com")
+      link = Fixtures.link_fixture(author, %{title: "Unpin from toolbar"})
+      Fixtures.pin_fixture(user, link)
+
+      {:ok, view, _html} = signed_in(conn, user) |> live(~p"/")
+
+      view |> element("#pinned-toolbar-unpin-#{link.id}") |> render_click()
+
+      refute has_element?(view, "#pinned-toolbar-link-#{link.id}")
+
+      assert {:ok, %UserLink{pinned_at: nil}} = UserLink.fetch(user, link.id)
     end
 
     test "sort direction toggles and remains in the URL when sort changes", %{conn: conn} do
@@ -446,6 +547,79 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       refute has_element?(view, "#link-#{link.id}")
       assert {:ok, %UserLink{collected_at: nil}} = fetch_user_link(user, link)
+    end
+
+    test "submitter can confirm or cancel deleting their link", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-delete-author@example.com")
+      link = Fixtures.link_fixture(author, %{title: "Delete me", tag_names: ["temporary"]})
+      Fixtures.collect_fixture(author, link)
+
+      {:ok, view, _html} = signed_in(conn, author) |> live(~p"/")
+
+      assert has_element?(
+               view,
+               "#delete-link-#{link.id}[aria-label='Delete link'][title='Delete this link permanently'] span.hero-trash"
+             )
+
+      view |> element("#delete-link-#{link.id}") |> render_click()
+
+      assert has_element?(view, "#delete-confirmation[role='alertdialog']")
+      assert has_element?(view, "#delete-cancel")
+      assert has_element?(view, "#delete-confirm")
+
+      view |> element("#delete-cancel") |> render_click()
+
+      refute has_element?(view, "#delete-confirmation")
+      assert has_element?(view, "#link-#{link.id}")
+
+      view |> element("#delete-link-#{link.id}") |> render_click()
+      view |> element("#delete-confirm") |> render_click()
+
+      refute has_element?(view, "#link-#{link.id}")
+      refute has_element?(view, "#delete-confirmation")
+      assert has_element?(view, "#flash-info", ~s|Deleted link "Delete me"|)
+      assert [] = Ash.read!(Link, domain: Slink.Links, authorize?: false)
+      assert [] = Ash.read!(UserLink, domain: Slink.Links, authorize?: false)
+    end
+
+    test "deleting selects the next row or the previous row at the end", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-delete-neighbor@example.com")
+      previous = Fixtures.link_fixture(author, %{title: "Previous"})
+      deleted = Fixtures.link_fixture(author, %{title: "Delete this middle row"})
+      next = Fixtures.link_fixture(author, %{title: "Next"})
+
+      {:ok, view, _html} = signed_in(conn, author) |> live(~p"/")
+
+      assert rendered_link_ids(view) ==
+               ["link-#{next.id}", "link-#{deleted.id}", "link-#{previous.id}"]
+
+      view |> element("#delete-link-#{deleted.id}") |> render_click()
+      view |> element("#delete-confirm") |> render_click()
+
+      assert rendered_link_ids(view) == ["link-#{next.id}", "link-#{previous.id}"]
+      assert_push_event(view, "feed-select-index", %{index: 1})
+
+      view |> element("#delete-link-#{previous.id}") |> render_click()
+      view |> element("#delete-confirm") |> render_click()
+
+      assert rendered_link_ids(view) == ["link-#{next.id}"]
+      assert_push_event(view, "feed-select-index", %{index: 1})
+    end
+
+    test "non-submitters cannot see or trigger link deletion", %{conn: conn} do
+      author = Fixtures.eligible_user_fixture("default-delete-owner@example.com")
+      viewer = Fixtures.user_fixture("default-delete-viewer@example.com")
+      link = Fixtures.link_fixture(author, %{title: "Not yours"})
+
+      {:ok, view, _html} = signed_in(conn, viewer) |> live(~p"/")
+
+      refute has_element?(view, "#delete-link-#{link.id}")
+
+      view |> render_hook("delete-link", %{"id" => link.id})
+
+      refute has_element?(view, "#delete-confirmation")
+      assert has_element?(view, "#flash-error", "You do not have permission to delete this link.")
+      assert [_link] = Ash.read!(Link, domain: Slink.Links, authorize?: false)
     end
 
     test "?tab= is ignored and the default view is shown", %{conn: conn} do
@@ -868,18 +1042,33 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
     test "submitters can add tags from the compact row", %{conn: conn} do
       author = Fixtures.eligible_user_fixture("default-compact-tag-author@example.com")
-      link = Fixtures.link_fixture(author, %{title: "Compact tag"})
+
+      link =
+        Fixtures.link_fixture(author, %{title: "Compact tag", tag_names: ["existing"]})
 
       {:ok, view, _html} = signed_in(conn, author) |> live(~p"/")
 
       assert has_element?(view, "#add-tag-form-#{link.id}")
+      refute has_element?(view, "#link-#{link.id} button[id^='remove-tag-']")
+      assert has_element?(view, "#link-#{link.id} a[aria-label='Filter by tag existing']")
       refute has_element?(view, "#feed-panel")
 
       view
       |> form("#add-tag-form-#{link.id}", tag: %{tag_name: "quick-tag"})
       |> render_submit()
 
-      assert has_element?(view, "#compact-tags-#{link.id}", "quick-tag")
+      assert has_element?(
+               view,
+               "#compact-tags-#{link.id} a[aria-label='Filter by tag quick-tag']"
+             )
+
+      assert has_element?(
+               view,
+               "#flash-info",
+               ~s|Added tag "quick-tag" to "Compact tag"|
+             )
+
+      assert has_element?(view, "#add-tag-form-#{link.id}")
       refute has_element?(view, "#feed-panel")
     end
 
@@ -899,23 +1088,45 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert has_element?(view, "#add-tag-form-#{link.id}")
       assert has_element?(view, "#link-#{link.id}[data-can-edit-tags='true']")
       assert has_element?(view, "#add-tag-input-#{link.id}[aria-label='Add a tag']")
-      assert has_element?(view, "#link-#{link.id} button[aria-label='Remove tag existing']")
+
+      assert has_element?(
+               view,
+               "#link-#{link.id} button[aria-label='Remove tag existing from this link']"
+             )
 
       view
       |> form("#add-tag-form-#{link.id}", tag: %{tag_name: "added"})
       |> render_submit()
 
-      assert has_element?(view, "#link-#{link.id} button[aria-label='Remove tag added']")
+      assert has_element?(
+               view,
+               "#link-#{link.id} button[aria-label='Remove tag added from this link']"
+             )
 
       view
-      |> element("#link-#{link.id} button[aria-label='Remove tag existing']")
+      |> element("#link-#{link.id} button[aria-label='Remove tag existing from this link']")
       |> render_click()
 
-      refute has_element?(view, "#link-#{link.id} button[aria-label='Remove tag existing']")
-      assert has_element?(view, "#link-#{link.id} button[aria-label='Remove tag added']")
+      refute has_element?(
+               view,
+               "#link-#{link.id} button[aria-label='Remove tag existing from this link']"
+             )
+
+      assert has_element?(
+               view,
+               "#link-#{link.id} button[aria-label='Remove tag added from this link']"
+             )
+
+      assert has_element?(
+               view,
+               "#flash-info",
+               ~s|Removed tag "existing" from "Editable tags"|
+             )
     end
 
-    test "submitters can remove tags from the compact row", %{conn: conn} do
+    test "submitters remove tags from expanded details, without a confirmation dialog", %{
+      conn: conn
+    } do
       author = Fixtures.eligible_user_fixture("default-compact-tag-remove@example.com")
 
       link =
@@ -926,16 +1137,29 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       {:ok, view, _html} = signed_in(conn, author) |> live(~p"/")
 
-      assert has_element?(view, "#link-#{link.id} button[aria-label='Remove tag existing']")
+      assert has_element?(view, "#link-#{link.id} a[aria-label='Filter by tag existing']")
+      refute has_element?(view, "#link-#{link.id} button[id^='remove-tag-']")
       refute has_element?(view, "#feed-panel")
+
+      view |> element("#details-#{link.id}") |> render_click()
 
       view
-      |> element("#link-#{link.id} button[aria-label='Remove tag existing']")
+      |> element("#link-#{link.id} button[aria-label='Remove tag existing from this link']")
       |> render_click()
 
-      refute has_element?(view, "#link-#{link.id} button[aria-label='Remove tag existing']")
-      assert has_element?(view, "#link-#{link.id} a[aria-label='Filter by tag keep']")
-      refute has_element?(view, "#feed-panel")
+      refute has_element?(
+               view,
+               "#link-#{link.id} button[aria-label='Remove tag existing from this link']"
+             )
+
+      assert has_element?(view, "#feed-panel-tags a[aria-label='Filter by tag keep']")
+      refute has_element?(view, "#tag-remove-confirmation")
+
+      assert has_element?(
+               view,
+               "#flash-info",
+               ~s|Removed tag "existing" from "Compact tag removal"|
+             )
     end
 
     test "non-submitters cannot edit shared tags", %{conn: conn} do
@@ -950,7 +1174,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       refute has_element?(
                compact_view,
-               "#link-#{link.id} button[aria-label='Remove tag owner-tag']"
+               "#link-#{link.id} button[aria-label='Remove tag owner-tag from this link']"
              )
 
       {:ok, expanded_view, _html} =
@@ -960,7 +1184,7 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       refute has_element?(
                expanded_view,
-               "#link-#{link.id} button[aria-label='Remove tag owner-tag']"
+               "#link-#{link.id} button[aria-label='Remove tag owner-tag from this link']"
              )
     end
 
@@ -1010,10 +1234,11 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       author = Fixtures.eligible_user_fixture("default-panel-keys@example.com")
       link = Fixtures.link_fixture(author, %{title: "Keyboard"})
 
-      {:ok, view, _html} = live(conn, ~p"/")
+      {:ok, view, _html} = signed_in(conn, author) |> live(~p"/")
 
       assert has_element?(view, ~s|#link-#{link.id}[data-link-id="#{link.id}"]|)
       assert has_element?(view, ~s|#link-#{link.id}[data-collected="false"]|)
+      assert has_element?(view, ~s|#link-#{link.id}[data-can-delete="true"]|)
 
       assert has_element?(
                view,
@@ -1040,11 +1265,13 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
       assert has_element?(view, "#feed-keys-help-shortcut-f")
       assert has_element?(view, "#feed-keys-help-shortcut-n")
       assert has_element?(view, "#feed-keys-help-shortcut-c")
+      assert has_element?(view, "#feed-keys-help-shortcut-d")
       assert has_element?(view, "#feed-keys-help-shortcut-h")
       assert has_element?(view, "#feed-keys-help", "Highlight the first feed item")
       assert has_element?(view, "#feed-keys-help", "Move down one feed page")
       assert has_element?(view, "#feed-keys-help", "Cycle through scopes; wraps around")
       assert has_element?(view, "#feed-keys-help", "Collect the highlighted link")
+      assert has_element?(view, "#feed-keys-help", "Request to delete the highlighted link")
       assert has_element?(view, "#feed-keys-help", "Focus the personal note")
       assert has_element?(view, "#feed-keys-help", "Focus the add-tag field")
       assert has_element?(view, "#feed-keys-help", "Focus search and move the cursor to the end")

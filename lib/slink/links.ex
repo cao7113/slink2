@@ -225,6 +225,21 @@ defmodule Slink.Links do
     end
   end
 
+  @doc """
+  Hard-deletes `link_ref` on behalf of `actor`.
+
+  The submitter may delete a link only when nobody else has collected it;
+  administrators may delete any link. The resource action enforces both rules.
+  """
+  @spec delete_link(Slink.Accounts.User.t(), link_ref()) :: :ok | {:error, term()}
+  def delete_link(actor, link_ref) do
+    with {:ok, link} <- fetch_link(actor, link_ref) do
+      link
+      |> Ash.Changeset.for_destroy(:delete, %{}, actor: actor)
+      |> Ash.destroy(domain: __MODULE__, actor: actor, authorize?: true)
+    end
+  end
+
   # A struct the caller already holds needs no read; the update action's policies
   # still check submitter/administrator access.
   defp fetch_link(_actor, %Link{} = link), do: {:ok, link}

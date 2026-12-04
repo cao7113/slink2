@@ -40,6 +40,10 @@ defmodule SlinkWeb.Links.DefaultLive do
      |> assign(:panel_item, nil)
      |> assign(:panel_in_list?, false)
      |> assign(:pending_uncollect, nil)
+     |> assign(:pending_delete, nil)
+     |> assign(:pinned_toolbar_items, [])
+     |> assign(:pinned_toolbar_more, false)
+     |> assign(:pinned_toolbar_error, false)
      |> assign(:tags, [])
      |> assign(:tag_summaries, %{hot: [], latest: []})
      |> assign(:tag_tab, :hot)
@@ -57,7 +61,8 @@ defmodule SlinkWeb.Links.DefaultLive do
      |> assign(:tag_name, "")
      |> stream_configure(:links, dom_id: &"link-#{&1.id}")
      |> stream(:links, [])
-     |> load_sidebar_summaries()}
+     |> load_sidebar_summaries()
+     |> load_pinned_toolbar()}
   end
 
   @impl true
@@ -204,6 +209,95 @@ defmodule SlinkWeb.Links.DefaultLive do
     {:noreply, assign(socket, :pending_uncollect, nil)}
   end
 
+  def handle_event("delete-link", %{"id" => link_id}, socket) do
+    case socket.assigns.current_user do
+      nil ->
+        {:noreply, redirect(socket, to: ~p"/auth/user/authx")}
+
+      user ->
+        case Feed.item(user, link_id, socket.assigns.sort) do
+          {:ok, %FeedItem{} = item} ->
+            if can_delete?(item.link, user) do
+              index = max(Map.get(socket.assigns.display_numbers, link_id, 1) - 1, 0)
+
+              {:noreply,
+               assign(socket, :pending_delete, %{
+                 id: link_id,
+                 title: item.display_title,
+                 index: index
+               })}
+            else
+              {:noreply,
+               put_flash(socket, :error, "You do not have permission to delete this link.")}
+            end
+
+          {:ok, nil} ->
+            {:noreply, put_flash(socket, :error, "This link is no longer available.")}
+
+          {:error, error} ->
+            log_failure("check link delete permission", error)
+
+            {:noreply,
+             put_flash(socket, :error, "Could not check delete permission. Please try again.")}
+        end
+    end
+  end
+
+  def handle_event("confirm-delete", _params, socket) do
+    case {socket.assigns.current_user, socket.assigns.pending_delete} do
+      {nil, _pending_delete} ->
+        {:noreply, redirect(socket, to: ~p"/auth/user/authx")}
+
+      {user, %{id: link_id, title: title, index: index}} ->
+        socket = assign(socket, :pending_delete, nil)
+
+        case Links.delete_link(user, link_id) do
+          :ok ->
+            socket =
+              socket
+              |> reload_loaded_pages()
+              |> put_flash(:info, "Deleted link \"#{title}\"")
+
+            socket =
+              case socket.assigns.panel_item do
+                %FeedItem{id: ^link_id} ->
+                  push_patch(
+                    socket,
+                    to:
+                      feed_path(
+                        socket.assigns.scope,
+                        socket.assigns.sort,
+                        socket.assigns.filters,
+                        socket.assigns.direction
+                      )
+                  )
+
+                _other ->
+                  socket
+              end
+
+            {:noreply, push_event(socket, "feed-select-index", %{index: index})}
+
+          {:error, error} ->
+            log_failure("delete link", error)
+
+            {:noreply,
+             put_flash(
+               socket,
+               :error,
+               "Could not delete this link. Please check your permissions and try again."
+             )}
+        end
+
+      {_user, nil} ->
+        {:noreply, put_flash(socket, :error, "This confirmation expired. Please try again.")}
+    end
+  end
+
+  def handle_event("cancel-delete", _params, socket) do
+    {:noreply, assign(socket, :pending_delete, nil)}
+  end
+
   def handle_event("retry", _params, socket) do
     {:noreply, reload(socket, 0)}
   end
@@ -341,7 +435,11 @@ defmodule SlinkWeb.Links.DefaultLive do
             {:ok, %FeedItem{} = item} ->
               if can_edit_tags?(item.link, user) do
                 names = Enum.map(item.link.tags, &to_string(&1.name)) ++ [tag_name]
-                {:noreply, save_link_tags(socket, user, item, names, tag_name)}
+
+                message =
+                  "Added tag \"#{tag_name}\" to \"#{item.display_title}\""
+
+                {:noreply, save_link_tags(socket, user, item, names, tag_name, message)}
               else
                 {:noreply,
                  put_flash(socket, :error, "You do not have permission to edit these tags.")}
@@ -378,7 +476,8 @@ defmodule SlinkWeb.Links.DefaultLive do
                 )
                 |> Enum.map(&to_string(&1.name))
 
-              {:noreply, save_link_tags(socket, user, item, names, "")}
+              message = "Removed tag \"#{tag_name}\" from \"#{item.display_title}\""
+              {:noreply, save_link_tags(socket, user, item, names, "", message)}
             else
               {:noreply,
                put_flash(socket, :error, "You do not have permission to edit these tags.")}
@@ -464,7 +563,7 @@ defmodule SlinkWeb.Links.DefaultLive do
     end
   end
 
-  defp save_link_tags(socket, user, item, tag_names, input_value) do
+  defp save_link_tags(socket, user, item, tag_names, input_value, success_message) do
     case Links.update_link(user, item.link, %{tag_names: tag_names}) do
       {:ok, _link} ->
         socket
@@ -472,6 +571,7 @@ defmodule SlinkWeb.Links.DefaultLive do
         |> refresh_item(user, item.id)
         |> clear_flash(:error)
         |> load_sidebar_summaries()
+        |> put_flash(:info, success_message)
 
       {:error, error} ->
         log_failure("update link tags", error)
@@ -496,6 +596,47 @@ defmodule SlinkWeb.Links.DefaultLive do
 
       {:error, error} ->
         log_failure("load feed", error)
+
+        socket
+        |> assign(:more?, false)
+        |> assign(:load_error?, true)
+        |> assign(:loaded_ids, MapSet.new())
+        |> assign(:display_numbers, %{})
+        |> stream(:links, [], reset: true)
+        |> refresh_panel_visibility()
+    end
+  end
+
+  defp reload_loaded_pages(socket) do
+    current_page = socket.assigns.page
+
+    # Refetch the loaded window so the next feed item fills the deleted row's slot.
+    case Enum.reduce_while(0..current_page, {:ok, [], 0, false}, fn page,
+                                                                    {:ok, items, last_page,
+                                                                     _more?} ->
+           case fetch(socket, page) do
+             {:ok, [], _more?} ->
+               {:cont, {:ok, items, last_page, false}}
+
+             {:ok, page_items, more?} ->
+               {:cont, {:ok, items ++ page_items, page, more?}}
+
+             {:error, error} ->
+               {:halt, {:error, error}}
+           end
+         end) do
+      {:ok, items, last_page, more?} ->
+        socket
+        |> assign(:page, last_page)
+        |> assign(:more?, more?)
+        |> assign(:load_error?, false)
+        |> assign(:loaded_ids, MapSet.new(items, & &1.id))
+        |> assign(:display_numbers, display_numbers(items, 0))
+        |> stream(:links, items, reset: true)
+        |> refresh_panel_visibility()
+
+      {:error, error} ->
+        log_failure("reload feed after deleting a link", error)
 
         socket
         |> assign(:more?, false)
@@ -590,13 +731,16 @@ defmodule SlinkWeb.Links.DefaultLive do
   defp pin_link(socket, user, link_id) do
     case Links.pin_link(user, link_id) do
       {:ok, _user_link} ->
-        if socket.assigns.scope == :pinned do
-          socket
-          |> reload(0)
-          |> put_flash(:info, "Pinned")
-        else
-          replace_item(socket, user, link_id, "Pinned")
-        end
+        socket =
+          if socket.assigns.scope == :pinned do
+            socket
+            |> reload(0)
+            |> put_flash(:info, "Pinned")
+          else
+            replace_item(socket, user, link_id, "Pinned")
+          end
+
+        load_pinned_toolbar(socket)
 
       {:error, error} ->
         log_failure("pin link", error)
@@ -607,16 +751,19 @@ defmodule SlinkWeb.Links.DefaultLive do
   defp unpin_link(socket, user, link_id) do
     case Links.unpin_link(user, link_id) do
       :ok ->
-        if socket.assigns.scope == :pinned do
-          socket
-          |> assign(:loaded_ids, MapSet.delete(socket.assigns.loaded_ids, link_id))
-          |> assign(:display_numbers, Map.delete(socket.assigns.display_numbers, link_id))
-          |> stream_delete(:links, %{id: link_id})
-          |> refresh_panel(user, link_id)
-          |> put_flash(:info, "Unpinned")
-        else
-          replace_item(socket, user, link_id, "Unpinned")
-        end
+        socket =
+          if socket.assigns.scope == :pinned do
+            socket
+            |> assign(:loaded_ids, MapSet.delete(socket.assigns.loaded_ids, link_id))
+            |> assign(:display_numbers, Map.delete(socket.assigns.display_numbers, link_id))
+            |> stream_delete(:links, %{id: link_id})
+            |> refresh_panel(user, link_id)
+            |> put_flash(:info, "Unpinned")
+          else
+            replace_item(socket, user, link_id, "Unpinned")
+          end
+
+        load_pinned_toolbar(socket)
 
       {:error, error} ->
         log_failure("unpin link", error)
@@ -916,6 +1063,31 @@ defmodule SlinkWeb.Links.DefaultLive do
     end
   end
 
+  defp load_pinned_toolbar(%{assigns: %{current_user: nil}} = socket) do
+    socket
+    |> assign(:pinned_toolbar_items, [])
+    |> assign(:pinned_toolbar_more, false)
+    |> assign(:pinned_toolbar_error, false)
+  end
+
+  defp load_pinned_toolbar(socket) do
+    case Feed.page(socket.assigns.current_user, %{scope: :pinned, sort: :pinned}, page_size: 20) do
+      {:ok, items, more?} ->
+        socket
+        |> assign(:pinned_toolbar_items, items)
+        |> assign(:pinned_toolbar_more, more?)
+        |> assign(:pinned_toolbar_error, false)
+
+      {:error, error} ->
+        log_failure("load pinned toolbar", error)
+
+        socket
+        |> assign(:pinned_toolbar_items, [])
+        |> assign(:pinned_toolbar_more, false)
+        |> assign(:pinned_toolbar_error, true)
+    end
+  end
+
   defp available_scopes(nil), do: [:all]
   defp available_scopes(_user), do: [:all, :pinned, :collected, :uncollected, :mine]
 
@@ -1088,6 +1260,9 @@ defmodule SlinkWeb.Links.DefaultLive do
 
   defp can_edit_tags?(_link, nil), do: false
   defp can_edit_tags?(link, user), do: Ash.can?({link, :set_tags}, user)
+
+  defp can_delete?(_link, nil), do: false
+  defp can_delete?(link, user), do: Ash.can?({link, :delete}, user)
 
   defp panel_open?(%FeedItem{id: id}, %FeedItem{id: id}), do: true
   defp panel_open?(_panel_item, _item), do: false
@@ -1329,7 +1504,7 @@ defmodule SlinkWeb.Links.DefaultLive do
             <span
               :for={tag <- @item.link.tags}
               id={"feed-panel-tag-#{tag.id}"}
-              class="inline-flex items-center gap-1"
+              class="inline-flex items-center gap-2"
             >
               <.link
                 patch={
@@ -1339,6 +1514,12 @@ defmodule SlinkWeb.Links.DefaultLive do
                     toggle_tag_filter(@filters, tag.name),
                     @item.id,
                     @direction
+                  )
+                }
+                title={
+                  if(tag_selected?(@filters.tags, tag.name),
+                    do: "Remove tag filter #{tag.name}",
+                    else: "Filter by tag #{tag.name}"
                   )
                 }
                 aria-label={
@@ -1366,10 +1547,11 @@ defmodule SlinkWeb.Links.DefaultLive do
                 phx-click="remove-tag"
                 phx-value-link-id={@item.id}
                 phx-value-tag-name={tag.name}
-                aria-label={"Remove tag #{tag.name}"}
-                class="inline-flex size-4 items-center justify-center rounded-full text-slate-500 transition hover:bg-rose-100 hover:text-rose-700"
+                aria-label={"Remove tag #{tag.name} from this link"}
+                title={"Remove tag #{tag.name} from this link"}
+                class="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
               >
-                <.icon name="hero-x-mark" class="size-3" />
+                <.icon name="hero-x-mark" class="size-4" />
               </button>
             </span>
             <.tag_editor
@@ -1512,7 +1694,13 @@ defmodule SlinkWeb.Links.DefaultLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_user={@current_user}>
+    <Layouts.app
+      flash={@flash}
+      current_user={@current_user}
+      pinned_links={@pinned_toolbar_items}
+      pinned_links_more={@pinned_toolbar_more}
+      pinned_links_error={@pinned_toolbar_error}
+    >
       <section class="pb-10 pt-3 sm:pb-12 sm:pt-4">
         <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <div class="min-w-0">
@@ -1768,6 +1956,7 @@ defmodule SlinkWeb.Links.DefaultLive do
                     data-pinned={to_string(item.pinned?)}
                     data-user-link-id={item.my_user_link_id || ""}
                     data-can-edit-tags={to_string(can_edit_tags?(item.link, @current_user))}
+                    data-can-delete={to_string(can_delete?(item.link, @current_user))}
                     class="rounded-xl border border-slate-200/80 bg-white p-1 transition hover:border-indigo-200 hover:bg-indigo-50/40 hover:shadow-md hover:shadow-indigo-950/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2"
                   >
                     <div class="flex min-w-0 items-center gap-2">
@@ -1865,6 +2054,18 @@ defmodule SlinkWeb.Links.DefaultLive do
                           class="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
                         >
                           <.icon name="hero-bookmark-slash" class="size-4" />
+                        </button>
+                        <button
+                          :if={can_delete?(item.link, @current_user)}
+                          id={"delete-link-#{item.id}"}
+                          type="button"
+                          phx-click="delete-link"
+                          phx-value-id={item.id}
+                          aria-label="Delete link"
+                          title="Delete this link permanently"
+                          class="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          <.icon name="hero-trash" class="size-4" />
                         </button>
                         <button
                           id={"details-#{item.id}"}
@@ -1991,6 +2192,12 @@ defmodule SlinkWeb.Links.DefaultLive do
                                 @direction
                               )
                             }
+                            title={
+                              if(tag_selected?(@tags, tag.name),
+                                do: "Remove tag filter #{tag.name}",
+                                else: "Filter by tag #{tag.name}"
+                              )
+                            }
                             aria-label={
                               if(tag_selected?(@tags, tag.name),
                                 do: "Remove tag filter #{tag.name}",
@@ -2010,18 +2217,6 @@ defmodule SlinkWeb.Links.DefaultLive do
                           >
                             {tag.name}
                           </.link>
-                          <button
-                            :if={can_edit_tags?(item.link, @current_user)}
-                            id={"remove-tag-#{item.id}-#{tag.id}"}
-                            type="button"
-                            phx-click="remove-tag"
-                            phx-value-link-id={item.id}
-                            phx-value-tag-name={tag.name}
-                            aria-label={"Remove tag #{tag.name}"}
-                            class="inline-flex size-4 items-center justify-center rounded-full text-slate-500 transition hover:bg-rose-100 hover:text-rose-700"
-                          >
-                            <.icon name="hero-x-mark" class="size-3" />
-                          </button>
                         </span>
                         <.tag_editor
                           :if={can_edit_tags?(item.link, @current_user)}
@@ -2406,6 +2601,11 @@ defmodule SlinkWeb.Links.DefaultLive do
                     keys="u"
                     description="Request to uncollect the highlighted link"
                   />
+                  <.shortcut_item
+                    id="feed-keys-help-shortcut-d"
+                    keys="d"
+                    description="Request to delete the highlighted link when you have permission"
+                  />
                 </dl>
               </section>
 
@@ -2494,6 +2694,60 @@ defmodule SlinkWeb.Links.DefaultLive do
           </div>
         </div>
 
+        <div
+          :if={@pending_delete}
+          id="delete-confirmation"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="delete-confirmation-title"
+          aria-describedby="delete-confirmation-description"
+          data-focus-return={"link-#{@pending_delete.id}"}
+          phx-hook=".DeleteDialog"
+          class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+        >
+          <div class="w-full max-w-md rounded-3xl border border-white/50 bg-white p-6 shadow-2xl shadow-slate-950/25">
+            <div class="flex items-start gap-4">
+              <span class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-700">
+                <.icon name="hero-exclamation-triangle" class="size-5" />
+              </span>
+              <div>
+                <h2
+                  id="delete-confirmation-title"
+                  class="text-lg font-semibold tracking-tight text-slate-950"
+                >
+                  Permanently delete this link?
+                </h2>
+                <p
+                  id="delete-confirmation-description"
+                  class="mt-2 text-sm leading-6 text-slate-600"
+                >
+                  This cannot be undone. Deleting the link removes its collections and tag
+                  assignments, but shared tags remain available. Links collected by other users
+                  cannot be deleted by the submitter.
+                </p>
+              </div>
+            </div>
+            <div class="mt-6 flex flex-wrap justify-end gap-2">
+              <button
+                id="delete-cancel"
+                type="button"
+                phx-click="cancel-delete"
+                class="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                id="delete-confirm"
+                type="button"
+                phx-click="confirm-delete"
+                class="rounded-xl bg-rose-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-800"
+              >
+                Delete link
+              </button>
+            </div>
+          </div>
+        </div>
+
         <script :type={Phoenix.LiveView.ColocatedHook} name=".SidebarScrollbar">
           export default {
             mounted() {
@@ -2532,6 +2786,15 @@ defmodule SlinkWeb.Links.DefaultLive do
               this.loadingMore = false
               this.loadingToken = 0
               this.currentPage = Number(this.el.dataset.feedPage)
+              this.handleEvent("feed-select-index", ({index}) => {
+                requestAnimationFrame(() => {
+                  const rows = this.rows()
+                  if (rows.length === 0) return
+
+                  // The deleted row's former slot now contains its next sibling; clamp at the end.
+                  this.setActive(Math.min(index, rows.length - 1))
+                })
+              })
               this.onScroll = () => {
                 const scrollY = window.scrollY
                 const scrollingDown = scrollY > this.lastScrollY
@@ -2797,6 +3060,13 @@ defmodule SlinkWeb.Links.DefaultLive do
                 }
                 return
               }
+              if (document.getElementById("delete-confirmation")) {
+                if (event.key === "Escape") {
+                  event.preventDefault()
+                  this.pushEvent("cancel-delete", {})
+                }
+                return
+              }
 
               if (event.key === "Escape" && this.inEditable(event.target)) {
                 event.preventDefault()
@@ -2901,6 +3171,11 @@ defmodule SlinkWeb.Links.DefaultLive do
                   if (!row || row.dataset.collected !== "true" || !row.dataset.userLinkId) return
                   event.preventDefault()
                   this.pushEvent("uncollect", {id: row.dataset.userLinkId, "link-id": row.dataset.linkId})
+                  break
+                case "d":
+                  if (!row || row.dataset.canDelete !== "true") return
+                  event.preventDefault()
+                  this.pushEvent("delete-link", {id: row.dataset.linkId})
                   break
                 case "t": {
                   const panelRow = document.getElementById("feed-panel")?.closest("[data-link-id]")
@@ -3012,6 +3287,59 @@ defmodule SlinkWeb.Links.DefaultLive do
                 document.querySelector("#home-search input")
 
               focusTarget?.focus()
+            }
+          }
+        </script>
+
+        <script :type={Phoenix.LiveView.ColocatedHook} name=".DeleteDialog">
+          export default {
+            mounted() {
+              this.el.querySelector("#delete-cancel")?.focus()
+              this.onKeydown = (event) => {
+                if (event.key !== "Tab") return
+
+                const focusable = Array.from(this.el.querySelectorAll("button:not([disabled])"))
+                if (focusable.length === 0) return
+
+                const first = focusable[0]
+                const last = focusable[focusable.length - 1]
+
+                if (event.shiftKey && document.activeElement === first) {
+                  event.preventDefault()
+                  last.focus()
+                } else if (!event.shiftKey && document.activeElement === last) {
+                  event.preventDefault()
+                  first.focus()
+                }
+              }
+
+              this.el.addEventListener("keydown", this.onKeydown)
+            },
+            destroyed() {
+              this.el.removeEventListener("keydown", this.onKeydown)
+
+              const focusTarget =
+                document.getElementById(this.el.dataset.focusReturn) ||
+                document.querySelector("#home-links article") ||
+                document.querySelector("#home-search input")
+
+              focusTarget?.focus()
+            }
+          }
+        </script>
+
+        <script :type={Phoenix.LiveView.ColocatedHook} name=".PinnedFavicon">
+          export default {
+            mounted() {
+              this.hideBrokenImage = () => this.el.classList.add("hidden")
+              this.el.addEventListener("error", this.hideBrokenImage)
+
+              if (this.el.complete && this.el.naturalWidth === 0) {
+                this.hideBrokenImage()
+              }
+            },
+            destroyed() {
+              this.el.removeEventListener("error", this.hideBrokenImage)
             }
           }
         </script>

@@ -34,6 +34,9 @@ defmodule SlinkWeb.Layouts do
     doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
 
   attr :current_user, :map, default: nil
+  attr :pinned_links, :list, default: []
+  attr :pinned_links_more, :boolean, default: false
+  attr :pinned_links_error, :boolean, default: false
 
   slot :inner_block, required: true
 
@@ -221,6 +224,94 @@ defmodule SlinkWeb.Layouts do
       </nav>
     </header>
 
+    <div
+      :if={@current_user}
+      id="pinned-toolbar"
+      class="border-b border-slate-200/70 bg-slate-50/80"
+    >
+      <div class="mx-auto flex max-w-7xl items-center gap-3 px-5 sm:px-8">
+        <.link
+          id="pinned-toolbar-home"
+          navigate={~p"/?scope=pinned"}
+          aria-label="Open your Pinned list"
+          title="Pin to keep this link in your Pinned list"
+          class="flex size-8 shrink-0 items-center justify-center rounded-lg text-indigo-600 transition hover:bg-indigo-100 hover:text-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+        >
+          <.icon name="hero-map-pin" class="size-4" />
+        </.link>
+        <nav
+          aria-label="Pinned links"
+          class="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-2"
+        >
+          <div
+            :for={item <- @pinned_links}
+            id={"pinned-toolbar-item-#{item.id}"}
+            class="group inline-flex max-w-52 shrink-0 items-center rounded-lg border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow"
+          >
+            <a
+              id={"pinned-toolbar-link-#{item.id}"}
+              href={item.link.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={item.display_title}
+              class="inline-flex min-w-0 flex-1 items-center gap-1.5 rounded-l-lg px-2.5 py-1.5 text-sm font-medium text-slate-700 transition hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+            >
+              <span class="relative size-4 shrink-0">
+                <.icon
+                  name="hero-link"
+                  class="absolute inset-0 size-4 text-slate-400"
+                />
+                <img
+                  :if={safe_favicon_url(item.link.site)}
+                  id={"pinned-toolbar-favicon-#{item.id}"}
+                  src={safe_favicon_url(item.link.site)}
+                  alt=""
+                  phx-hook=".PinnedFavicon"
+                  phx-update="ignore"
+                  class="relative size-4 rounded-sm bg-white object-contain"
+                />
+              </span>
+              <span class="min-w-0 truncate">{item.display_title}</span>
+            </a>
+            <button
+              id={"pinned-toolbar-unpin-#{item.id}"}
+              type="button"
+              phx-click="unpin-link"
+              phx-value-id={item.id}
+              aria-label={"Unpin #{item.display_title}"}
+              title="Unpin to remove this link from your Pinned list"
+              class="mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-600 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+            >
+              <.icon name="hero-x-mark" class="size-3.5" />
+            </button>
+          </div>
+          <span
+            :if={@pinned_links == [] and not @pinned_links_error}
+            id="pinned-toolbar-empty"
+            class="px-2 text-sm text-slate-500"
+          >
+            Pin links to keep them handy
+          </span>
+          <span
+            :if={@pinned_links_error}
+            id="pinned-toolbar-error"
+            role="status"
+            class="px-2 text-sm text-rose-700"
+          >
+            Could not load pinned links
+          </span>
+        </nav>
+        <.link
+          :if={@pinned_links_more}
+          id="pinned-toolbar-more"
+          navigate={~p"/?scope=pinned"}
+          class="shrink-0 rounded-lg px-2 py-1.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50 hover:text-indigo-900"
+        >
+          View all
+        </.link>
+      </div>
+    </div>
+
     <main class="mx-auto max-w-7xl px-5 sm:px-8">
       {render_slot(@inner_block)}
     </main>
@@ -228,6 +319,16 @@ defmodule SlinkWeb.Layouts do
     <.flash_group flash={@flash} />
     """
   end
+
+  defp safe_favicon_url(%Slink.Links.Site{favicon_url: favicon_url})
+       when is_binary(favicon_url) do
+    case URI.parse(favicon_url) do
+      %URI{scheme: "https", host: host, userinfo: nil} when is_binary(host) -> favicon_url
+      _other -> nil
+    end
+  end
+
+  defp safe_favicon_url(_site), do: nil
 
   @doc """
   Shows the flash group with standard titles and content.

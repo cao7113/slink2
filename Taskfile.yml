@@ -10,6 +10,7 @@ tasks:
   sh: iex --erl "-kernel shell_history enabled" -S mix
   run: iex --erl "-kernel shell_history enabled" -S mix phx.server
   fmt: mix format
+  db: psql slink2_dev
 
   setup: |
     mix setup
