@@ -53,9 +53,7 @@ defmodule SlinkWeb.Layouts do
         class="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8"
       >
         <a href="/" class="flex items-center gap-2.5" aria-label="Slink home">
-          <span class="flex size-9 items-center justify-center rounded-xl bg-slate-950 text-indigo-300">
-            <.icon name="hero-bookmark" class="size-5" />
-          </span>
+          <img src={~p"/images/slink.svg"} alt="" class="size-9 rounded-xl" />
           <span class="text-lg font-semibold tracking-tight text-slate-950">slink2</span>
         </a>
         <div class="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 sm:gap-6">

@@ -31,6 +31,14 @@ const startUrl =
 const UNPACKED_EXTENSION_KEY =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtvGo5opIM0o8/g1uJgNvNGA2H/Bf3oEmBhdBKGC7kMr8Y3WoHct4a+MlM6QfPXftZfUqHsxe7PAsLkQfpOqdOWge1hAjh9bsveXva3BKyOaJy/7PrJTVQFuWQhoKm7N6dR0HpzY0Hw8fyMeLEGyeUziw5ekDvkh9T554Xmd3ztB7f601buLAAKXGI3oH8BEtwjG1XWNheYckqV08G+Dpkpd8T9VVxN7lGOGBnT/R5Cx4h3uv4MF4mqXxVGW/K4tibNZ95lrv6+ZsDStaTAvjsMZWwTpwp6Istb8Gei/n2Wo9vCrdCWarIS2+xgPHsgiXF65KJRqscTNgESLcPhVxEQIDAQAB';
 
+const extensionIcons = {
+  16: '/icon/16.png',
+  32: '/icon/32.png',
+  48: '/icon/48.png',
+  96: '/icon/96.png',
+  128: '/icon/128.png',
+};
+
 // See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
 export default defineConfig({
   srcDir: 'src',
@@ -41,6 +49,10 @@ export default defineConfig({
   manifest: {
     name: 'Slink Collector',
     description: '收藏当前网页到 Slink',
+    icons: extensionIcons,
+    action: {
+      default_icon: extensionIcons,
+    },
     permissions: ['storage', 'identity', 'tabs'],
     host_permissions: [
       ...new Set(

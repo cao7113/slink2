@@ -288,7 +288,7 @@
 
 <main class="panel">
   <header class="brand">
-    <span class="mark" aria-hidden="true">S</span>
+    <img class="mark" src="/icon/slink.svg" alt="" />
     <div>
       <p class="eyebrow">SLINK</p>
       <h1>网址收藏</h1>
@@ -444,14 +444,8 @@
   .mark {
     width: 40px;
     height: 40px;
-    display: grid;
-    place-items: center;
+    display: block;
     border-radius: 12px;
-    background: linear-gradient(135deg, #3b82f6, #6366f1);
-    color: #fff;
-    font-size: 20px;
-    font-weight: 700;
-    box-shadow: 0 8px 20px rgba(59, 130, 246, 0.32);
   }
 
   .eyebrow {

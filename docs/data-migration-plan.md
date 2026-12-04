@@ -91,8 +91,8 @@ mix slink.import_legacy \
 release 命令默认执行导入；追加 `--dry-run` 只预检。它支持 `--user EMAIL_OR_UUID` 和 `--database NAME`，默认仍使用 master 用户及当前应用数据库：
 
 ```sh
-bin/import-legacy _local/slink-links.json --dry-run
-bin/import-legacy _local/slink-links.json --user admin@l.h --database slink2_prod
+lp xbin import-legacy _local/slink/_local/slink-links.json --dry-run
+lp xbin import-legacy _local/slink/_local/slink-links.json --user admin@authx.s --database slink2_prod
 ```
 
 两种入口都会拒绝把旧源库名作为目标，并检查实际连接的数据库和 schema 版本。显式指定数据库时，还会核对实际连接的库名是否与参数一致。

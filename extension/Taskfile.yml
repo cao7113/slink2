@@ -8,6 +8,4 @@ tasks:
   zip: bun run wxt zip
   lp:
     # unpacked build for local production into .output/chrome-mv3
-    # TODO: register a Slink production Authx client and pass its id via
-    # WXT_LOCAL_PRODUCTION_OIDC_CLIENT_ID=<id> here.
-    WXT_UNPACKED=1 bun run build
+    WXT_UNPACKED=1 WXT_LOCAL_PRODUCTION_OIDC_CLIENT_ID=01a23eae-66e5-75d2-9251-0118f0199961 bun run build

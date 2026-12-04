@@ -56,6 +56,8 @@ Authorization Code + PKCE，scope 为 `openid email`。回调地址必须精确�
 配置；不要把密钥复制到文档或提交到版本库。修改后重新发布 / 重启 Slink2，并从
 `https://slink2.s` 验证登录回调。
 
+### Chrome 插件客户端
+
 如需在本地生产环境使用浏览器扩展，还需在 Authx 为扩展登记 public client，
 沿用开发版固定的 Chrome 扩展 ID `oighpghbpdkkfkilbhkmiladpiohklae`，回调 URI
 必须精确为：
