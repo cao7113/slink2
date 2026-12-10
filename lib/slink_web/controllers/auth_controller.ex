@@ -1,6 +1,7 @@
 defmodule SlinkWeb.AuthController do
   use SlinkWeb, :controller
   use AshAuthentication.Phoenix.Controller
+  require Logger
 
   def success(conn, _activity, user, _token) do
     return_to = get_session(conn, :return_to) || ~p"/"
@@ -13,10 +14,39 @@ defmodule SlinkWeb.AuthController do
     |> redirect(to: return_to)
   end
 
-  def failure(conn, _activity, _reason) do
+  def failure(conn, activity, reason) do
+    msg = better_error_msg(reason)
+
+    Logger.warning(
+      "Failed to sign in with Authx: activity = #{inspect(activity)}, message = #{msg}, reason = #{inspect(reason)}"
+    )
+
     conn
-    |> put_flash(:error, "We could not sign you in with Authx. Please try again.")
+    |> put_flash(:error, "Woops... [#{msg}]")
     |> redirect(to: ~p"/sign-in")
+  end
+
+  def better_error_msg(
+        %AshAuthentication.Errors.AuthenticationFailed{
+          caused_by: %Ash.Error.Forbidden{errors: [error | _]}
+        } = _error
+      ) do
+    better_error_msg(error)
+
+    # %AshAuthentication.Errors.AuthenticationFailed{caused_by: %Ash.Error.Forbidden{bread_crumbs: ["Error returned from: Slink.Accounts.User.register_with_authx"],  changeset: "#Changeset<>",  errors: [%AshAuthentication.Errors.AuthenticationFailed{caused_by: %{message: "A different authx identity is already linked to this account", module: AshAuthentication.Strategy.OAuth2.UserResolver, action: :register_with_authx, strategy: %AshAuthentication.Strategy.OAu
+  end
+
+  def better_error_msg(
+        %AshAuthentication.Errors.AuthenticationFailed{
+          caused_by: %{message: msg}
+        } = _error
+      )
+      when is_binary(msg) do
+    msg
+  end
+
+  def better_error_msg(error) do
+    Exception.message(error)
   end
 
   def sign_out(conn, _params) do

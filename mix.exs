@@ -48,8 +48,8 @@ defmodule Slink.MixProject do
       {:db_ops, "~> 0.2"},
       {:live_debugger, "~> 1.0", only: [:dev]},
       {:ash_admin, "~> 1.0"},
-      {:ash_authentication_phoenix, "~> 2.0"},
-      {:ash_authentication, "~> 4.0"},
+      {:ash_authentication_phoenix, "~> 3.0.0-rc.12"},
+      {:ash_authentication, "~> 5.0.0-rc.21"},
       {:ash_postgres, "~> 2.0"},
       {:ash_phoenix, "~> 2.0"},
       {:ash, "~> 3.0"},
@@ -84,7 +84,8 @@ defmodule Slink.MixProject do
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:dns_cluster, "~> 0.2.0"},
-      {:bandit, "~> 1.5"}
+      {:bandit, "~> 1.5"},
+      {:req, "~> 0.7.5"}
     ]
   end
 
@@ -96,9 +97,8 @@ defmodule Slink.MixProject do
   # See the documentation for `Mix` for more info on aliases.
   defp aliases do
     [
-      # todo fix no-admin if not use authx
       "dev.seed": ["dev.admin", "dev.data"],
-      "dev.setup": ["ecto.setup"],
+      "dev.setup": ["ecto.setup", "dev.seed"],
       "dev.reset": ["ecto.drop --force-drop", "dev.setup"],
       setup: ["deps.get", "ash.setup", "assets.setup", "assets.build", "run priv/repo/seeds.exs"],
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],

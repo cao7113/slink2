@@ -46,7 +46,7 @@ Authorization Code + PKCE，scope 为 `openid email`。回调地址必须精确�
 在 `_local/app.yaml` 的 `env` 中配置以下值，其中 `client_id` 使用上一步返回值：
 
 ```yaml
-  SLINK_OIDC_ISSUER: https://authx.s
+  SLINK_OIDC_BASE_URL: https://authx.s
   SLINK_OIDC_CLIENT_ID: 01a23e89-f0c6-7e17-99df-5c15cb78c0b5
   SLINK_OIDC_REDIRECT_URI: https://slink2.s/auth
   SLINK_OIDC_AUTHORIZATION_URL: https://authx.s/settings/apps

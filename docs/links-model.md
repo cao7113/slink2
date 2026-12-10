@@ -390,7 +390,7 @@ B 提交 URL（存在 private 链接 A）
 - [文档索引](README.md)
 - [项目概览](_overview.md)
 - [链接模型调研](links-model-research.md)
-- [用户认证](auth.md)
+- [OAuth 对接](oauth.md)
 - [管理员与 AshAdmin](admin.md)
 - [网站页面规划](pages.md)
 - [首页改版：链接融合页](home.md)、[顶部导航](navigation.md)

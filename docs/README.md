@@ -9,7 +9,7 @@
 2. [首页改版：链接融合页](home.md) —— 当前主工作面实现
 3. [网站页面规划](pages.md) —— 首页 / 介绍页的信息架构与重构方案
 4. [核心链接模型](links-model.md) —— links / user_links / tags / sites 设计
-5. [用户认证](auth.md) —— Authx OIDC 接入
+5. [OAuth 对接](oauth.md) —— Authx OIDC 与 GitHub OAuth
 6. [管理员与 AshAdmin](admin.md) —— 管理员授权与后台
 7. [浏览器插件](extension-collector.md) —— WXT 采集插件
 8. [旧版数据迁移方案](data-migration-plan.md) —— 仅导入旧链接及标签（待确认）
@@ -39,7 +39,7 @@
 
 | 文档 | 状态 | 内容 |
 |---|---|---|
-| [auth.md](auth.md) | 已实现 | Authx OIDC 登录链路 |
+| [oauth.md](oauth.md) | Authx 已实现；GitHub / 统一扩展 broker 待实施 | Authx OIDC、GitHub OAuth 与环境配置 |
 | [admin.md](admin.md) | 已实现 | admins 表、审计、AshAdmin |
 
 ### 插件

@@ -11,6 +11,8 @@
 
 ## Todo
 
+site favicon url fetcher
+
 插件流程优化
 - 收藏成功后，页面背景高亮 3s？
 - 已收藏弹窗，允许修改title 或 note（插件中心中允许控制本地开关）

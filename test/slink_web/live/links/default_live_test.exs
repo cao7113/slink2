@@ -1059,7 +1059,8 @@ defmodule SlinkWeb.Links.DefaultLiveTest do
 
       assert has_element?(
                view,
-               "#compact-tags-#{link.id} a[aria-label='Filter by tag quick-tag']"
+               "#compact-tags-#{link.id} a[aria-label='Filter by tag quick-tag'].rounded-md.border",
+               "quick-tag"
              )
 
       assert has_element?(

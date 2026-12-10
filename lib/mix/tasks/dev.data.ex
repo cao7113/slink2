@@ -11,14 +11,14 @@ defmodule Mix.Tasks.Dev.Data do
       Mix.raise("mix dev.data can only be run in the dev environment")
     end
 
-    master = Slink.Admins.master()
+    mas = Slink.Admins.master()
     sh = Mix.shell()
 
     "test/data/links.json"
     |> File.read!()
     |> Jason.decode!()
     |> Enum.each(fn %{"title" => title, "url" => url} ->
-      Slink.Links.submit_link(master, url, %{title: title})
+      Slink.Links.submit_link(mas, url, %{title: title})
       sh.info("Import link #{title} #{url} ")
     end)
   end

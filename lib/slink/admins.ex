@@ -102,12 +102,44 @@ defmodule Slink.Admins do
   @doc """
   Grants administrator access during a bootstrap flow, without an actor.
 
+  Accepts a `%User{}` or an email (defaults to `master_email/0`). When given an
+  email, it ensures the user exists via `register_user_by_email/1` first.
+
   Runs with `authorize?: false`, so it must only be called from trusted
   operational access (IEx, `Slink.Ops`, mix tasks), never from the web.
   """
+  def bootstrap_admin(target \\ master_email())
+
   def bootstrap_admin(%User{} = user) do
     grant_record(user, nil, authorize?: false)
   end
+
+  def bootstrap_admin(email) do
+    with {:ok, user} <- register_user_by_email(email) do
+      bootstrap_admin(user)
+    end
+  end
+
+  @doc """
+  Creates or reuses a user for `email` (defaults to `master_email/0`).
+
+  Runs with `authorize?: false` for trusted operational access only.
+  """
+  def register_user_by_email(email \\ master_email())
+
+  def register_user_by_email(email) when is_binary(email) do
+    case String.trim(email) do
+      "" ->
+        {:error, :missing_master_email}
+
+      trimmed_email ->
+        User
+        |> Ash.Changeset.for_create(:_register_by_email, %{email: trimmed_email})
+        |> Ash.create(domain: Accounts, authorize?: false)
+    end
+  end
+
+  def register_user_by_email(_email), do: {:error, :missing_master_email}
 
   defp grant_record(%User{id: user_id} = user, actor, opts) do
     case get_admin_by_user_ref(user) do

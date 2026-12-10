@@ -7,6 +7,24 @@ import Config
 # any compile-time configuration in here, as it won't be applied.
 # The block below contains prod specific runtime configuration.
 
+config :slink, :authx,
+  base_url: System.get_env("AUTHX_BASE_URL", "http://localhost:4000"),
+  developer_api_key:
+    System.get_env(
+      "AUTHX_DEVELOPER_API_KEY",
+      "authx_bqf1RO4Dokpvxf7USa66WBWX7Rg6BVQ9i14PF4Lt4gIjARIdkkvPVDGPGNwL3doiH_cCEjAZ"
+    ),
+  client_name: System.get_env("AUTHX_SLINK_CLIENT_NAME", "slink.#{config_env()}.authx"),
+  extension: [
+    client_name:
+      System.get_env("AUTHX_SLINK_EXTENSION_CLIENT_NAME", "slink.extension.#{config_env()}.authx"),
+    redirect_uris:
+      System.get_env(
+        "AUTHX_SLINK_EXTENSION_REDIRECT_URIS",
+        "https://oighpghbpdkkfkilbhkmiladpiohklae.chromiumapp.org/"
+      )
+  ]
+
 # ## Using releases
 #
 # If you use `mix release`, you need to explicitly enable the server
@@ -27,31 +45,6 @@ config :slink, SlinkWeb.Endpoint,
         System.get_env("PORT", if(config_env() == :dev, do: "4004", else: "4000"))
       )
   ]
-
-oidc_issuer = System.get_env("SLINK_OIDC_ISSUER", "http://localhost:4000")
-
-# The unpacked extension key in extension/wxt.config.ts fixes the extension id,
-# so this chromiumapp.org callback is stable in development.
-extension_oidc_redirect_uris =
-  System.get_env("SLINK_EXTENSION_OIDC_REDIRECT_URIS") ||
-    if config_env() == :dev do
-      "https://oighpghbpdkkfkilbhkmiladpiohklae.chromiumapp.org/"
-    else
-      ""
-    end
-
-config :slink,
-  oidc_client_id: System.get_env("SLINK_OIDC_CLIENT_ID", "00000000-0000-7000-8000-000000000005"),
-  oidc_issuer: oidc_issuer,
-  oidc_authorization_url:
-    System.get_env(
-      "SLINK_OIDC_AUTHORIZATION_URL",
-      "#{String.trim_trailing(oidc_issuer, "/")}/settings/apps"
-    ),
-  oidc_redirect_uri: System.get_env("SLINK_OIDC_REDIRECT_URI", "http://localhost:4004/auth"),
-  extension_oidc_client_id:
-    System.get_env("SLINK_EXTENSION_OIDC_CLIENT_ID", "00000000-0000-7000-8000-000000000006"),
-  extension_oidc_redirect_uris: String.split(extension_oidc_redirect_uris, ",", trim: true)
 
 if config_env() == :dev do
   # Reload browser tabs when matching files change.

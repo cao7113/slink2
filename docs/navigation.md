@@ -3,7 +3,7 @@
 > 文档类型：现状记录
 > 状态：与代码同步（2026-12-01 核对 `lib/slink_web/components/layouts.ex`）
 > 来源：由 [首页与导航](home.md) 旧版拆出；首页本身正在改版，见 home.md
-> 相关：[网站页面规划](pages.md)、[用户认证](auth.md)、[管理员与 AshAdmin](admin.md)
+> 相关：[网站页面规划](pages.md)、[OAuth 对接](oauth.md)、[管理员与 AshAdmin](admin.md)
 
 ## 结构
 

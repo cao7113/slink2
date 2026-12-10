@@ -17,11 +17,12 @@ config :ash_json_api,
   show_public_calculations_when_loaded?: false,
   authorize_update_destroy_with_error?: true
 
+# https://ash-authentication.hexdocs.pm/5.0.0-rc.21/upgrading.html#dependencies
 # AshAuthentication's default adapter is the raw `Finch` module, but Assent
 # expects a module implementing `request/5`. Use Assent's Finch adapter so OIDC
 # discovery, token exchange and userinfo requests work.
-config :ash_authentication,
-  http_adapter: {Assent.HTTPAdapter.Finch, supervisor: AshAuthentication.Finch}
+# config :ash_authentication,
+#   http_adapter: {Assent.HTTPAdapter.Finch, supervisor: AshAuthentication.Finch}
 
 # AshAdmin uses the signed-in user as the actor, but the admin dashboard is
 # gated by `SlinkWeb.Auth.LiveAdminAuth` and `SlinkWeb.Auth.RequireAdminPlug`.

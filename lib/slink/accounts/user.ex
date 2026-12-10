@@ -26,13 +26,13 @@ defmodule Slink.Accounts.User do
         client_id Slink.Secrets
         base_url Slink.Secrets
         redirect_uri Slink.Secrets
-        identity_resource Slink.Accounts.UserIdentity
 
         client_authentication_method "none"
+        authorization_params scope: "email"
         code_verifier true
         nonce true
         trust_email_verified? true
-        authorization_params scope: "email"
+        identity_resource Slink.Accounts.UserIdentity
       end
 
       api_key :api_key do
@@ -60,6 +60,16 @@ defmodule Slink.Accounts.User do
     read :get_by_email do
       description "Looks up a user by their email"
       get_by :email
+    end
+
+    # Internal action: intended to be called only from `Slink.Admins` with `authorize?: false`.
+    create :_register_by_email do
+      description "Internal action to create or reuse a user by email from Slink.Admins."
+
+      accept [:email]
+      upsert? true
+      upsert_identity :unique_email
+      upsert_fields [:email]
     end
 
     create :register_with_authx do
@@ -96,7 +106,7 @@ defmodule Slink.Accounts.User do
     end
 
     read :sign_in_with_api_key do
-      argument :api_key, :string, allow_nil?: false
+      argument :api_key, :string, allow_nil?: false, sensitive?: true
       prepare AshAuthentication.Strategy.ApiKey.SignInPreparation
     end
   end

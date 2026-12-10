@@ -228,7 +228,7 @@ links(url UNIQUE, title, ...) + user_links(user_id, link_id, note, status...)
   - `_local/eim/docs/插件账号收藏与笔记.md`
 - 项目内相关文档：
   - [项目概览](_overview.md)
-  - [用户认证](auth.md)
+  - [OAuth 对接](oauth.md)
   - [管理员与 AshAdmin](admin.md)
   - [网站页面规划](pages.md)
   - [首页改版：链接融合页](home.md)

@@ -4,7 +4,11 @@
 > 状态：v0.2，2026-11-25 初稿，同日根据评审意见更新
 > 变更：v0.2 确认端口 4004、base URL 只做下拉、幂等收藏、API key 固定 7 天、Chrome 优先；标签归属延后
 > 上游：`docs/_overview.md`「Chrome extension」（人工维护，本文不替代它）
-> 关联：`docs/auth.md`、`docs/links-model.md`、`docs/pages.md`（用户侧插件引导页）、`_local/eim/docs/OIDC客户端迁移方案.md`
+> 关联：`docs/oauth.md`、`docs/links-model.md`、`docs/pages.md`（用户侧插件引导页）、`_local/eim/docs/OIDC客户端迁移方案.md`
+
+OAuth provider 与环境的权威配置见 [docs/oauth.md](oauth.md)。本文的 Authx 直连流程描述
+当前实现；统一目标是扩展只选择 Slink2 服务环境，由该服务端选择当前启用的 OAuth
+provider，并通过一次性 grant 将登录结果交回扩展。GitHub 登录与统一 broker 尚未实现。
 
 本文只覆盖浏览器插件及其所需的后端增量，不改变已有的 Web 登录、链接模型和
 管理后台设计。
@@ -48,19 +52,19 @@
 
 | 编号 | 决策 |
 |---|---|
-| E1 | 本地开发端口：Slink2 API `http://localhost:4004`，Authx `http://localhost:4000` |
-| E2 | 本地生产：Slink2 API `https://slink2.s`，Authx `https://authx.s` |
-| E3 | 登录照搬 eim：插件 PKCE 直连 Authx，后端用 Assent 兑换并校验 ID Token |
-| E4 | 业务凭据使用 Slink2 自己签发的 API key（`user.api_key` strategy），不使用 Authx access token |
-| E5 | 插件通过 `ash_json_api` 的 Bearer API key 调用业务接口 |
-| E6 | 扩展技术栈与 eim 一致：WXT + Svelte 5 + TS + Bun |
-| E7 | 插件所有网络请求在 background（service worker）完成，token 不进入 popup 以外的任何页面 |
-| E8 | API 基准地址只提供预设下拉，不支持自由输入 |
-| E9 | 收藏接口做成幂等：不存在则创建，存在则收藏；创建成功后同时写入 `UserLink` |
-| E10 | 标签（公共/私有归属）待定，本期不做标签输入 |
-| E11 | API key 有效期固定 7 天，以 controller 模块属性表达，不做环境变量配置 |
-| E12 | 本期只验收 Chrome（unpacked：开发 + 本地生产）；Firefox 与商店版放后续 |
-| E13 | 正式环境为 `https://slink2.fly.dev`；环境结构与 eim 插件对齐（production / development 分层） |
+| E1 | 本地开发：Slink2 API `http://localhost:4004`，当前启用 Authx `http://localhost:4000` |
+| E2 | 本地生产：Slink2 API `https://slink2.s`，当前启用 Authx `https://authx.s` |
+| E3 | 正式生产：Slink2 API `https://slink2.fly.dev`，首期启用 GitHub OAuth |
+| E4 | 扩展按服务环境选择 Slink2 `origin`；provider 与 OAuth endpoint 由该服务端配置决定 |
+| E5 | 业务凭据使用 Slink2 自己签发的 API key（`user.api_key` strategy），不使用 provider access token |
+| E6 | 插件通过 `ash_json_api` 的 Bearer API key 调用业务接口 |
+| E7 | 扩展技术栈与 eim 一致：WXT + Svelte 5 + TS + Bun |
+| E8 | 插件所有网络请求在 background（service worker）完成，token 不进入网页上下文 |
+| E9 | API 基准地址只提供预设下拉，不支持自由输入 |
+| E10 | 收藏接口做成幂等：不存在则创建，存在则收藏；创建成功后同时写入 `UserLink` |
+| E11 | 标签（公共/私有归属）待定，本期不做标签输入 |
+| E12 | API key 有效期固定 7 天，以 controller 模块属性表达，不做环境变量配置 |
+| E13 | 本期只验收 Chrome（unpacked：开发 + 本地生产）；Firefox 与商店版放后续 |
 
 ---
 
@@ -69,10 +73,12 @@
 | 应用 | 本地开发 | 本地生产 | 正式环境 |
 |---|---|---|---|
 | Slink2 API | `http://localhost:4004` | `https://slink2.s` | `https://slink2.fly.dev` |
-| Authx issuer | `http://localhost:4000` | `https://authx.s` | 未配置 |
+| 当前 OAuth provider | Authx | Authx | GitHub |
+| OAuth 服务端 | `http://localhost:4000` | `https://authx.s` | GitHub OAuth App（由 Slink2 服务端处理） |
 
-参考 `config/runtime.exs` 与 `_local/authx/config/dev.exs`。插件不通过固定
-issuer 推断 API 地址，而是每个环境同时声明 `origin` 与 `authxIssuer`。
+环境/provider 的详细规则见 `docs/oauth.md`。当前扩展实现仍在环境配置中保存 Authx
+issuer 与 client ID；统一 broker 完成后，扩展应只按 profile 选择 Slink2 `origin`，
+由服务端确定 OAuth provider 与 endpoint。
 
 `https://slink2.s` 使用本地证书。开发机需要信任该证书（如 mkcert 安装的
 本地 CA），否则扩展的 fetch 会因证书错误失败。
@@ -176,7 +182,7 @@ config :slink,
 def exchange(code, state, nonce, verifier, redirect_uri) do
   config = [
     client_id: Application.fetch_env!(:slink, :extension_oidc_client_id),
-    base_url: Application.fetch_env!(:slink, :oidc_issuer),
+    base_url: Application.fetch_env!(:slink, :oidc_base_url),
     redirect_uri: redirect_uri,
     client_authentication_method: "none",
     code_verifier: true,

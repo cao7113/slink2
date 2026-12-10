@@ -1,10 +1,7 @@
 defmodule SlinkWeb.Router do
   use SlinkWeb, :router
-
   use AshAuthentication.Phoenix.Router
-
   import AshAdmin.Router
-  import AshAuthentication.Plug.Helpers
 
   # The `/` list view is versioned by config: switching implementations is a
   # deploy-time change, so an old module can be kept for rollback. See
@@ -29,7 +26,8 @@ defmodule SlinkWeb.Router do
   pipeline :api do
     plug :accepts, ["json"]
     plug :load_from_bearer
-    plug :set_actor, :user
+    # plug :set_actor, :user
+    plug :set_scope, Slink.Accounts.User
 
     plug AshAuthentication.Strategy.ApiKey.Plug,
       resource: Slink.Accounts.User,

@@ -1565,7 +1565,7 @@ defmodule SlinkWeb.Links.DefaultLive do
 
       <section
         :if={@editing_link_id == @item.id and @edit_form}
-        class="mt-4 w-full"
+        class="mt-2 w-full"
       >
         <.personal_editor
           item={@item}
@@ -2207,11 +2207,12 @@ defmodule SlinkWeb.Links.DefaultLive do
                             aria-current={if(tag_selected?(@tags, tag.name), do: "true", else: nil)}
                             data-selected={to_string(tag_selected?(@tags, tag.name))}
                             class={[
-                              "rounded-full px-2 py-0.5 text-[10px] font-medium leading-4 transition",
+                              "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-4 transition",
                               if(tag_selected?(@tags, tag.name),
-                                do: "bg-indigo-100 text-indigo-800 ring-1 ring-inset ring-indigo-200",
+                                do:
+                                  "border-indigo-600 bg-indigo-600 text-white shadow-sm hover:bg-indigo-700",
                                 else:
-                                  "bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"
+                                  "border-indigo-200 bg-indigo-50 text-indigo-700 hover:border-indigo-300 hover:bg-indigo-100"
                               )
                             ]}
                           >

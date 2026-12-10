@@ -1,5 +1,8 @@
 defmodule Slink.Secrets do
   use AshAuthentication.Secret
+  alias Slink.Accounts.Authx
+
+  require Logger
 
   def secret_for(
         [:authentication, :tokens, :signing_secret],
@@ -11,19 +14,30 @@ defmodule Slink.Secrets do
   end
 
   def secret_for(
-        [:authentication, :strategies, :authx, key],
+        [:authentication, :strategies, :authx, key] = path,
         Slink.Accounts.User,
         _opts,
         _context
       )
       when key in [:client_id, :base_url, :redirect_uri] do
-    config_key =
-      case key do
-        :client_id -> :oidc_client_id
-        :base_url -> :oidc_issuer
-        :redirect_uri -> :oidc_redirect_uri
-      end
+    with {:ok, config} <- Authx.ensure_client_with_cache() do
+      val =
+        case key do
+          :base_url ->
+            Authx.config()[:base_url]
 
-    Application.fetch_env(:slink, config_key)
+          :client_id ->
+            config["client_id"]
+
+          :redirect_uri ->
+            config["redirect_uris"] |> List.first()
+        end
+
+      {:ok, val}
+    else
+      {:error, reason} ->
+        Logger.error("Failed to ensure authx config #{path |> inspect}: #{inspect(reason)}")
+        nil
+    end
   end
 end

@@ -18,18 +18,9 @@ defmodule Slink.Ops do
 
   Returns `{:ok, admin}` on success, or `{:error, reason}` on failure.
   """
-  def bootstrap_admin(user_ref) do
-    with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(user_ref) do
-      Admins.bootstrap_admin(user)
-    else
-      {:ok, nil} -> {:error, :user_not_found}
-      error -> error
-    end
-  end
-
   def bootstrap_master_admin do
-    with master when not is_nil(master) <- Admins.master(),
-         {:ok, _admin} <- bootstrap_admin(master) do
+    with {:ok, _admin} <- Admins.bootstrap_admin(Admins.master_email()) do
+      master = Admins.master()
       grant_submit_access(master)
     else
       nil -> {:error, :invalid_master}
@@ -54,7 +45,18 @@ defmodule Slink.Ops do
     update_submit_access(user_ref, :revoke_submit_access)
   end
 
-  ## Links
+  defp update_submit_access(user_ref, action) do
+    with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(user_ref) do
+      user
+      |> Ash.Changeset.for_update(action, %{})
+      |> Ash.update(domain: Slink.Accounts, authorize?: false)
+    else
+      {:ok, nil} -> {:error, :user_not_found}
+      error -> error
+    end
+  end
+
+  ## Links helpers
 
   @doc """
   Collects `url` for the user identified by `actor_ref`.
@@ -86,17 +88,6 @@ defmodule Slink.Ops do
   def submit_url(actor_ref, url, attrs \\ %{}) do
     with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(actor_ref) do
       Slink.Links.ensure_link_by_url(user, url, attrs)
-    else
-      {:ok, nil} -> {:error, :user_not_found}
-      error -> error
-    end
-  end
-
-  defp update_submit_access(user_ref, action) do
-    with {:ok, %User{} = user} <- Accounts.fetch_user_by_ref(user_ref) do
-      user
-      |> Ash.Changeset.for_update(action, %{})
-      |> Ash.update(domain: Slink.Accounts, authorize?: false)
     else
       {:ok, nil} -> {:error, :user_not_found}
       error -> error

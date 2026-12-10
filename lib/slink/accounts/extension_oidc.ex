@@ -22,17 +22,17 @@ defmodule Slink.Accounts.ExtensionOidc do
              is_binary(verifier) and is_binary(redirect_uri) do
     config = [
       client_id: Application.fetch_env!(:slink, :extension_oidc_client_id),
-      base_url: Application.fetch_env!(:slink, :oidc_issuer),
+      base_url: Application.fetch_env!(:slink, :oidc_base_url),
       redirect_uri: redirect_uri,
       client_authentication_method: "none",
       code_verifier: true,
-      session_params: %{state: state, nonce: nonce, code_verifier: verifier},
-      http_adapter:
-        Application.get_env(
-          :ash_authentication,
-          :http_adapter,
-          {Assent.HTTPAdapter.Finch, supervisor: AshAuthentication.Finch}
-        )
+      # http_adapter:
+      #   Application.get_env(
+      #     :ash_authentication,
+      #     :http_adapter,
+      #     {Assent.HTTPAdapter.Finch, supervisor: AshAuthentication.Finch}
+      #   ),
+      session_params: %{state: state, nonce: nonce, code_verifier: verifier}
     ]
 
     case Assent.Strategy.OIDC.callback(config, %{"code" => code, "state" => state}) do

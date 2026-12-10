@@ -4,7 +4,6 @@ defmodule Slink.AdminsTest do
   alias Slink.Admins
   alias Slink.Admins.Admin
   alias Slink.Accounts.User
-  alias Slink.Ops
 
   test "bootstrap grants access once and records an audit event" do
     alice = create_user("alice@example.com")
@@ -18,8 +17,6 @@ defmodule Slink.AdminsTest do
 
     # Booting an existing administrator is idempotent: same record, one event.
     assert {:ok, %Admin{id: ^admin_id}} = Admins.bootstrap_admin(alice)
-    assert {:ok, %Admin{user_id: alice_id}} = Ops.bootstrap_admin("ALICE@example.com")
-    assert alice_id == alice.id
 
     assert [{"admin.granted", nil, subject_id, details}] =
              Repo.all(
