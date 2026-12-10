@@ -3,7 +3,7 @@
 > 文档类型：设计 / 实施方案
 > 状态：已实现（2026-11-28）
 > 上游：[核心链接模型](links-model.md)
-> 相关：[浏览器插件](extension-collector.md)、
+> 相关：[浏览器插件](extension.md)、
 > [URL 规范化](../lib/slink/links/url_normalizer.ex)
 
 ## 1. 目标与范围

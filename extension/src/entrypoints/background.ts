@@ -3,6 +3,7 @@ import {
   findEnvironment,
   type Environment,
 } from '../shared/environments';
+import { loadExtensionInfo } from '../shared/extension-info';
 import {
   credentialsKey,
   isCredentials,
@@ -299,10 +300,21 @@ async function removePendingAuth(origin: string): Promise<void> {
 }
 
 async function connectAccount(environment: Environment): Promise<AuthResult> {
-  if (!environment.authxIssuer || !environment.oidcClientId) {
-    console.error('Authx OIDC is not configured for this environment');
+  // Always ask the service for provider configuration: a re-registered Authx
+  // client must not leave the extension holding a stale client id.
+  const info = await loadExtensionInfo(environment);
+
+  if (info.kind === 'unconfigured') {
+    console.error('Login is not configured for this environment');
     return { ok: false, error: 'unconfigured' };
   }
+
+  if (info.kind !== 'authx_oidc') {
+    console.error('Unable to load the provider configuration for this environment');
+    return { ok: false, error: 'unavailable' };
+  }
+
+  const { authorizationEndpoint, clientId, scopes } = info.authx;
 
   const verifier = randomToken(32);
   const challenge = await codeChallenge(verifier);
@@ -312,11 +324,11 @@ async function connectAccount(environment: Environment): Promise<AuthResult> {
 
   await savePendingAuth(environment.origin, { verifier, state, nonce, redirectUri });
 
-  const authorizationUrl = new URL('/oidc/authorize', environment.authxIssuer);
-  authorizationUrl.searchParams.set('client_id', environment.oidcClientId);
+  const authorizationUrl = new URL(authorizationEndpoint);
+  authorizationUrl.searchParams.set('client_id', clientId);
   authorizationUrl.searchParams.set('redirect_uri', redirectUri);
   authorizationUrl.searchParams.set('response_type', 'code');
-  authorizationUrl.searchParams.set('scope', 'openid email');
+  authorizationUrl.searchParams.set('scope', scopes.join(' '));
   authorizationUrl.searchParams.set('state', state);
   authorizationUrl.searchParams.set('nonce', nonce);
   authorizationUrl.searchParams.set('code_challenge', challenge);

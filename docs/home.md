@@ -4,7 +4,7 @@
 > 未实施项见「未做与后续优化」及「右侧 Tags 决策」。上游：
 > [项目概览](_overview.md)、[顶部导航](navigation.md)。
 > 相关：[核心链接模型](links-model.md)、[收藏功能设计](collect-design.md)、
-> [浏览器插件](extension-collector.md)、[网站页面规划](pages.md)。
+> [浏览器插件](extension.md)、[网站页面规划](pages.md)。
 
 ## 1. 概述
 
@@ -498,7 +498,7 @@ Sites 与 Tags 由同一个按批读取的聚合查询生成，避免对可见�
 
 - [项目概览](_overview.md)、[顶部导航](navigation.md)、[网站页面规划](pages.md)
 - [核心链接模型](links-model.md)、[收藏功能设计](collect-design.md)、
-  [浏览器插件](extension-collector.md)
+  [浏览器插件](extension.md)
 - 代码：`lib/slink_web/live/links/default_live.ex`、
   `lib/slink/links/queries/feed.ex`、`lib/slink/links/queries/sidebar.ex`、
   `lib/slink/links/queries/tags.ex`、

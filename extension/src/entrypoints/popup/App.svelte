@@ -227,7 +227,7 @@
       if (!result.ok) {
         error =
           result.error === 'unconfigured'
-            ? '当前环境尚未配置 Authx 客户端。'
+            ? '当前环境未启用登录。'
             : result.error === 'unavailable'
               ? '无法连接服务，请稍后重试。'
               : '登录失败，请重新尝试。';

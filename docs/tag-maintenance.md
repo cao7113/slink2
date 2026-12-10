@@ -3,7 +3,7 @@
 > 文档类型：规范 / 维护手册
 > 状态：现状已实现（2026-11-28），文末「待批准事项」尚未执行
 > 上游：[核心链接模型](links-model.md)
-> 相关：[管理员与 AshAdmin](admin.md)、[浏览器插件](extension-collector.md)
+> 相关：[管理员与 AshAdmin](admin.md)、[浏览器插件](extension.md)
 
 本文只讨论公共标签（`Slink.Links.Tag`）。个人私有标签未实现。
 

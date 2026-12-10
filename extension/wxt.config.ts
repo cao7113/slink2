@@ -54,13 +54,12 @@ export default defineConfig({
       default_icon: extensionIcons,
     },
     permissions: ['storage', 'identity', 'tabs'],
+    // Only Slink2 origins: provider configuration comes from
+    // GET /api/extension/info, and launchWebAuthFlow needs no Authx host
+    // permission.
     host_permissions: [
-      ...new Set(
-        environments.flatMap(({ origin, authxIssuer }) =>
-          authxIssuer ? [origin, authxIssuer] : [origin],
-        ),
-      ),
-    ].map((origin) => `${origin}/*`),
+      ...new Set(environments.map(({ origin }) => `${origin}/*`)),
+    ],
     commands: {
       'collect-link': {
         suggested_key: {

@@ -23,7 +23,16 @@ config :slink, :authx,
         "AUTHX_SLINK_EXTENSION_REDIRECT_URIS",
         "https://oighpghbpdkkfkilbhkmiladpiohklae.chromiumapp.org/"
       )
+      |> String.split(",", trim: true)
   ]
+
+if config_env() == :prod do
+  config :slink,
+    master_email: System.get_env("MASTER_EMAIL", "admin@authx.s"),
+    token_signing_secret:
+      System.get_env("TOKEN_SIGNING_SECRET") ||
+        raise("Missing environment variable `TOKEN_SIGNING_SECRET`!")
+end
 
 # ## Using releases
 #
@@ -117,12 +126,6 @@ if config_env() == :prod do
           raise("environment variable SECRET_KEY_BASE is missing"),
         "ash keyset signing"
       )
-
-  config :slink,
-    master_email: System.get_env("MASTER_EMAIL"),
-    token_signing_secret:
-      System.get_env("TOKEN_SIGNING_SECRET") ||
-        raise("Missing environment variable `TOKEN_SIGNING_SECRET`!")
 
   # ## SSL Support
   #

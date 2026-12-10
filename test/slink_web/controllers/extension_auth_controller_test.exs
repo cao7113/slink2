@@ -1,159 +1,116 @@
 defmodule SlinkWeb.ExtensionAuthControllerTest do
   use SlinkWeb.ConnCase, async: false
 
-  import Slink.AccountsFixtures
+  import Plug.Conn
 
-  require Ash.Query
+  alias Slink.Accounts.Authx
 
-  alias Slink.Accounts
-
-  @redirect_uri "https://test-extension.chromiumapp.org/"
-  @stub_result_key :extension_oidc_stub_result
+  @stub SlinkWeb.ExtensionInfoAuthxStub
+  @cache_key {Authx, :client, :browser_extension}
 
   setup do
-    previous_client = Application.get_env(:slink, :extension_oidc_client)
-    previous_redirect_uris = Application.get_env(:slink, :extension_oidc_redirect_uris)
+    authx_config = Application.fetch_env!(:slink, :authx)
+    :persistent_term.erase(@cache_key)
 
-    Application.put_env(:slink, :extension_oidc_client, Slink.StubExtensionOidc)
-    Application.put_env(:slink, :extension_oidc_redirect_uris, [@redirect_uri])
+    Application.put_env(
+      :slink,
+      :authx,
+      Keyword.put(authx_config, :req_options, plug: {Req.Test, @stub})
+    )
 
     on_exit(fn ->
-      restore_env(:extension_oidc_client, previous_client)
-      restore_env(:extension_oidc_redirect_uris, previous_redirect_uris)
-      Application.delete_env(:slink, @stub_result_key)
+      Application.put_env(:slink, :authx, authx_config)
+      :persistent_term.erase(@cache_key)
     end)
 
     :ok
   end
 
-  describe "POST /api/extension/authx" do
-    test "issues an API key for a verified Authx identity", %{conn: conn} do
-      stub_exchange({:ok, user_info(), %{"access_token" => "access-token"}})
+  describe "GET /api/extension/info" do
+    test "returns this instance's authx extension configuration", %{conn: conn} do
+      Req.Test.stub(@stub, fn conn ->
+        assert conn.request_path ==
+                 "/api/v1/clients/by-name/#{URI.encode(extension_client_name())}"
 
-      body = json_response(post_authx(conn), 200)
+        Req.Test.json(conn, client_response("extension-client-id"))
+      end)
 
-      assert String.starts_with?(body["token"], "slink_")
-      assert is_binary(body["key_id"])
-      assert body["user"]["email"] == "person@example.com"
+      body = conn |> get(~p"/api/extension/info") |> json_response(200)
 
-      assert {:ok, expires_at, _offset} = DateTime.from_iso8601(body["expires_at"])
-      assert DateTime.after?(expires_at, DateTime.utc_now())
+      assert %{
+               "schema_version" => 1,
+               "auth" => %{
+                 "kind" => "authx_oidc",
+                 "issuer" => issuer,
+                 "authorization_endpoint" => authorization_endpoint,
+                 "client_id" => "extension-client-id",
+                 "scopes" => ["openid", "email"]
+               }
+             } = body
 
-      assert {:ok, %{email: email}} = Accounts.fetch_user_by_ref("person@example.com")
-      assert to_string(email) == "person@example.com"
+      assert issuer == Authx.base_url()
+      assert authorization_endpoint == Authx.base_url() <> "/oidc/authorize"
     end
 
-    test "rejects requests with missing fields", %{conn: conn} do
-      conn = post(conn, "/api/extension/authx", %{"code" => "short"})
+    test "does not leak server credentials", %{conn: conn} do
+      Req.Test.stub(@stub, fn conn ->
+        Req.Test.json(conn, client_response("extension-client-id"))
+      end)
 
-      assert response(conn, 400) == "Invalid extension authorization request"
+      body = conn |> get(~p"/api/extension/info") |> json_response(200)
+
+      developer_api_key =
+        Keyword.fetch!(Application.fetch_env!(:slink, :authx), :developer_api_key)
+
+      refute Map.has_key?(body, "developer_api_key")
+      refute String.contains?(inspect(body), developer_api_key)
     end
 
-    test "rejects a redirect URI that is not allowlisted", %{conn: conn} do
-      conn = post_authx(conn, %{"redirect_uri" => "https://evil.example.com/"})
+    test "reports unconfigured when the authx client cannot be fetched", %{conn: conn} do
+      Req.Test.stub(@stub, fn conn -> send_resp(conn, 500, "") end)
 
-      assert response(conn, 400) == "Invalid extension authorization request"
+      assert %{"schema_version" => 1, "auth" => %{"kind" => "unconfigured"}} =
+               conn |> get(~p"/api/extension/info") |> json_response(200)
     end
 
-    test "rejects an invalid or expired authorization code", %{conn: conn} do
-      stub_exchange({:error, :invalid_code})
+    test "sets a short public cache header", %{conn: conn} do
+      Req.Test.stub(@stub, fn conn ->
+        Req.Test.json(conn, client_response("extension-client-id"))
+      end)
 
-      assert response(post_authx(conn), 401) == "Invalid or expired authorization code"
+      conn = get(conn, ~p"/api/extension/info")
+
+      assert get_resp_header(conn, "cache-control") == ["public, max-age=60"]
     end
 
-    test "rejects an Authx account with an unverified email", %{conn: conn} do
-      info = Map.put(user_info(), "email_verified", false)
-      stub_exchange({:ok, info, %{"access_token" => "access-token"}})
+    test "serves the client from cache after the first request" do
+      Req.Test.expect(@stub, 1, fn conn ->
+        Req.Test.json(conn, client_response("cached-client-id"))
+      end)
 
-      assert response(post_authx(conn), 401) == "Authx account email is not verified"
-    end
-  end
-
-  describe "GET /api/extension/me" do
-    test "returns the user for a valid API key", %{conn: conn} do
-      user = user_fixture("me@example.com")
-      {token, _api_key} = api_key_fixture(user)
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer #{token}")
-        |> get("/api/extension/me")
-
-      assert json_response(conn, 200) == %{"id" => user.id, "email" => "me@example.com"}
-    end
-
-    test "rejects requests without an API key", %{conn: conn} do
-      conn = get(conn, "/api/extension/me")
-
-      assert response(conn, 401) == "Authentication required"
-    end
-  end
-
-  describe "DELETE /api/extension/session" do
-    test "revokes the caller's API key", %{conn: conn} do
-      user = user_fixture("revoke@example.com")
-      {token, api_key} = api_key_fixture(user)
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer #{token}")
-        |> delete("/api/extension/session", %{"key_id" => api_key.id})
-
-      assert response(conn, 204) == ""
-
-      assert {:ok, []} =
-               Accounts.ApiKey
-               |> Ash.Query.filter(id == ^api_key.id)
-               |> Ash.read(domain: Accounts, authorize?: false)
-    end
-
-    test "does not revoke another user's API key", %{conn: conn} do
-      user = user_fixture("owner@example.com")
-      {token, _api_key} = api_key_fixture(user)
-
-      other_user = user_fixture("other@example.com")
-      {_other_token, other_key} = api_key_fixture(other_user)
-
-      conn =
-        conn
-        |> put_req_header("authorization", "Bearer #{token}")
-        |> delete("/api/extension/session", %{"key_id" => other_key.id})
-
-      assert response(conn, 204) == ""
-
-      assert {:ok, %Accounts.ApiKey{}} =
-               Ash.get(Accounts.ApiKey, other_key.id, domain: Accounts, authorize?: false)
+      for _ <- 1..2 do
+        assert %{"auth" => %{"client_id" => "cached-client-id"}} =
+                 build_conn() |> get(~p"/api/extension/info") |> json_response(200)
+      end
     end
   end
 
-  defp post_authx(conn, overrides \\ %{}) do
-    params =
-      Map.merge(
-        %{
-          "code" => "authorization-code",
-          "state" => String.duplicate("s", 32),
-          "nonce" => String.duplicate("n", 32),
-          "code_verifier" => String.duplicate("v", 64),
-          "redirect_uri" => @redirect_uri
-        },
-        overrides
-      )
-
-    post(conn, "/api/extension/authx", params)
+  defp extension_client_name do
+    :slink
+    |> Application.fetch_env!(:authx)
+    |> Keyword.fetch!(:extension)
+    |> Keyword.fetch!(:client_name)
   end
 
-  defp user_info do
+  defp client_response(client_id) do
     %{
-      "sub" => "authx-sub-#{System.unique_integer([:positive])}",
-      "email" => "person@example.com",
-      "email_verified" => true
+      "data" => %{
+        "id" => client_id,
+        "attributes" => %{
+          "client_name" => extension_client_name(),
+          "redirect_uris" => ["https://example.chromiumapp.org/"]
+        }
+      }
     }
   end
-
-  defp stub_exchange(result) do
-    Application.put_env(:slink, @stub_result_key, result)
-  end
-
-  defp restore_env(key, nil), do: Application.delete_env(:slink, key)
-  defp restore_env(key, value), do: Application.put_env(:slink, key, value)
 end

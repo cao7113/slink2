@@ -3,7 +3,7 @@
 把当前网页收藏到 Slink2 的浏览器扩展。技术栈与 eim 插件一致：WXT + Svelte 5 +
 TypeScript + Bun。
 
-完整技术方案见 [`../docs/extension-slink-collector.md`](../docs/extension-slink-collector.md)。
+完整技术方案见 [`../docs/extension.md`](../docs/extension.md)。
 
 ## 开发
 
@@ -50,26 +50,29 @@ oighpghbpdkkfkilbhkmiladpiohklae
 https://oighpghbpdkkfkilbhkmiladpiohklae.chromiumapp.org/
 ```
 
-Authx 本地开发客户端为 `00000000-0000-7000-8000-000000000006`，已在
-`_local/authx/config/dev.exs` 登记。改动公钥会导致扩展 ID 变化，必须同步
-更新 Authx 的 redirect_uri。
+Authx 扩展 client 由 Slink2 服务端在首次需要时按 client name 注册（见
+`lib/slink/accounts/authx.ex`），client id 是运行时值，不在扩展中保存。改动公钥会
+导致扩展 ID 变化，必须同步更新服务端的 `AUTHX_SLINK_EXTENSION_REDIRECT_URIS`。
 
 ## 环境
 
 见 `src/shared/environments.ts`：
 
-| 环境 | API | Authx |
-|---|---|---|
-| 本地开发 | `http://localhost:4004` | `http://localhost:4000` |
-| 正式环境 | `https://slink2.fly.dev` | 未配置 |
-| 本地生产 | `https://slink2.s` | `https://authx.s` |
+| 环境 | API |
+|---|---|
+| 本地开发 | `http://localhost:4004` |
+| 正式环境 | `https://slink2.fly.dev` |
+| 本地生产 | `https://slink2.s` |
 
-结构与 eim 插件一致：`productionEnvironments` 供生产构建使用，
-`developmentEnvironments` 在开发构建中额外提供本地开发环境。
-`https://slink2.s` 使用本地证书，需要在系统中信任本地 CA。
+扩展只保存 Slink2 `origin`。Authx issuer、client id、authorize endpoint 与 scope
+由该服务端的 `GET /api/extension/info` 返回；同一服务实例只返回自己的配置。
+因此换 Authx 实例或重新注册 client 都不需要重新构建扩展。
 
-正式环境的 Authx 客户端尚未登记，登录会返回 `unconfigured`。本地生产的
-OIDC client id 在构建时通过 `WXT_LOCAL_PRODUCTION_OIDC_CLIENT_ID` 注入。
+`productionEnvironments` 供生产构建使用，`developmentEnvironments` 在开发构建中
+额外提供本地开发环境。`https://slink2.s` 使用本地证书，需要在系统中信任本地 CA。
+
+登录前必须成功取得 info；请求失败或 `auth.kind` 不是 `authx_oidc` 时直接报错，
+不回退到任何内置配置。
 
 ## 检查
 

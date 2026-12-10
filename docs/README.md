@@ -11,7 +11,7 @@
 4. [核心链接模型](links-model.md) —— links / user_links / tags / sites 设计
 5. [OAuth 对接](oauth.md) —— Authx OIDC 与 GitHub OAuth
 6. [管理员与 AshAdmin](admin.md) —— 管理员授权与后台
-7. [浏览器插件](extension-collector.md) —— WXT 采集插件
+7. [浏览器插件](extension.md) —— WXT 采集插件
 8. [旧版数据迁移方案](data-migration-plan.md) —— 仅导入旧链接及标签（待确认）
 
 ## 按主题
@@ -46,8 +46,7 @@
 
 | 文档 | 状态 | 内容 |
 |---|---|---|
-| [extension-collector.md](extension-collector.md) | 基础收藏已实现 | WXT + Svelte 插件方案、接口、测试 |
-
+| [extension.md](extension.md) | 基础收藏与 info 端点已实现 | WXT + Svelte 插件方案、接口、测试 |
 ### 现状记录
 
 | 文档 | 状态 | 内容 |
@@ -63,16 +62,3 @@
 - 方案类文档写“目标 + 阶段 + 验收”，实现后把状态改为“已实现”并补充代码位置。
 - 历史决策不删除，用「已废弃 / 被 xxx 取代」标注。
 - 代码位置使用仓库相对路径，跨文档链接使用相对路径。
-
-## 后续待拆分
-
-`extension-collector.md` 已接近 850 行，后续可拆为：
-
-```text
-docs/extension/
-  overview.md      # 目标、架构、环境
-  api.md           # 后端接口与鉴权
-  onboarding.md    # 安装、连接、快捷键、FAQ（与 /pages/extension 共用文案）
-```
-
-拆分时机：插件进入商店发布或新增划词采集功能时。

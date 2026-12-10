@@ -252,10 +252,10 @@ provider，而不是把 Authx 作为所有业务应用的必经路径。
 | `lib/slink_web/router.ex` | 登录、callback 与禁用 provider 的路由限制 |
 | `lib/slink_web/controllers/auth_controller.ex` | Web 登录成功 / 失败、退出 |
 | `lib/slink_web/controllers/extension_auth_controller.ex` | 扩展授权与 Slink API key |
-| `lib/slink/accounts/extension_oidc.ex` | 当前扩展 Authx OIDC code exchange |
+| `lib/slink/accounts/authx.ex` | Authx client 注册、扩展 code exchange、配置缓存 |
 | `extension/src/shared/environments.ts` | 当前扩展服务环境和 Authx 配置 |
 | `extension/src/entrypoints/background.ts` | 当前扩展授权及凭据流程 |
-| `docs/extension-collector.md` | 扩展功能与 API 方案 |
+| `docs/extension.md` | 扩展功能与 API 方案 |
 
 OAuth provider、部署环境、callback、scope、邮箱信任规则或扩展授权协议发生变化时，
 更新本文和相关 provider / extension tests。当前 GitHub 支持与统一 broker 仍是待实施

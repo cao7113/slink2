@@ -6,6 +6,16 @@ defmodule Slink.Accounts.Authx do
   alias SlinkWeb.Endpoint, as: Endpoint
   require Logger
 
+  @extension_scopes ["openid", "email"]
+
+  # Keep config requests short so the extension gets a fast, clear failure when
+  # Authx is down instead of hanging the login flow.
+  @http_options [
+    receive_timeout: 5_000,
+    connect_options: [timeout: 2_000],
+    retry: false
+  ]
+
   ## Config
 
   def config do
@@ -17,12 +27,106 @@ defmodule Slink.Accounts.Authx do
     "#{base_url()}/settings/apps"
   end
 
-  defp base_url do
+  def base_url do
     Keyword.fetch!(config(), :base_url)
   end
 
   def redirect_callback_url do
     Endpoint.url() <> "/auth/user/authx/callback"
+  end
+
+  ## Browser Extension
+
+  @doc """
+  Describes how this service instance expects the browser extension to log in.
+
+  The extension only knows the Slink2 origin; everything else (issuer,
+  authorization endpoint, public client id, scopes) is served from here, so a
+  re-registered Authx client does not require a new extension build.
+
+  Returns `auth.kind: "authx_oidc"` when the extension client is available and
+  `"unconfigured"` when it is not. The latter is a configuration state, not an
+  error: the service is reachable but login is not enabled yet.
+  """
+  def extension_info do
+    case ensure_client_with_cache(:browser_extension) do
+      {:ok, %{"client_id" => client_id}} when is_binary(client_id) ->
+        %{
+          "schema_version" => 1,
+          "auth" => %{
+            "kind" => "authx_oidc",
+            "issuer" => base_url(),
+            "authorization_endpoint" => base_url() <> "/oidc/authorize",
+            "client_id" => client_id,
+            "scopes" => @extension_scopes
+          }
+        }
+
+      {:error, reason} ->
+        Logger.warning("Authx extension info unavailable: #{inspect(reason)}")
+        unconfigured_extension_info()
+
+      {:ok, client} ->
+        Logger.warning("Authx extension client has no client_id: #{inspect(client)}")
+        unconfigured_extension_info()
+    end
+  end
+
+  defp unconfigured_extension_info do
+    %{"schema_version" => 1, "auth" => %{"kind" => "unconfigured"}}
+  end
+
+  @doc """
+  Exchanges a browser-extension authorization code with Authx.
+
+  The extension performs the authorization request itself (public client +
+  PKCE). This module runs on the server so that the token exchange and ID Token
+  verification do not depend on the extension implementing JWT validation.
+
+  Exchanges `code` for Authx tokens and returns the verified user claims.
+
+  `state`, `nonce` and `verifier` come from the extension's authorization
+  request and are checked by Assent against the provider response.
+  """
+  @spec exchange_extension_info(String.t(), String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, map(), map()} | {:error, :invalid_code}
+  def exchange_extension_info(code, state, nonce, verifier, redirect_uri)
+      when is_binary(code) and is_binary(state) and is_binary(nonce) and
+             is_binary(verifier) and is_binary(redirect_uri) do
+    client = get_browser_client!()
+
+    config = [
+      client_id: client["client_id"],
+      base_url: base_url(),
+      redirect_uri: redirect_uri,
+      client_authentication_method: "none",
+      code_verifier: true,
+      # http_adapter:
+      #   Application.get_env(
+      #     :ash_authentication,
+      #     :http_adapter,
+      #     {Assent.HTTPAdapter.Finch, supervisor: AshAuthentication.Finch}
+      #   ),
+      session_params: %{state: state, nonce: nonce, code_verifier: verifier}
+    ]
+
+    case Assent.Strategy.OIDC.callback(config, %{"code" => code, "state" => state}) do
+      {:ok, %{user: user_info, token: oauth_tokens}} ->
+        {:ok, user_info, oauth_tokens}
+
+      {:error, reason} ->
+        Logger.warning("Authx extension token exchange failed: #{inspect(reason)}")
+        {:error, :invalid_code}
+    end
+  end
+
+  def get_browser_client! do
+    with {:ok, client} <- ensure_client_with_cache(:browser_extension) do
+      client
+    else
+      err ->
+        raise "Failed to get authx client: #{inspect(err)}"
+    end
   end
 
   ## Clients API
@@ -73,7 +177,7 @@ defmodule Slink.Accounts.Authx do
   def fetch_client(client_name) when is_binary(client_name) do
     url = "#{base_url()}/api/v1/clients/by-name/#{URI.encode(client_name)}"
 
-    case Req.get(url, headers: headers()) do
+    case Req.get(url, request_options(headers: headers())) do
       {:ok, %{status: 200, body: body}} ->
         {:ok, extract_client(body)}
 
@@ -105,7 +209,7 @@ defmodule Slink.Accounts.Authx do
       }
     }
 
-    case Req.post(url, headers: headers(), body: Jason.encode!(payload)) do
+    case Req.post(url, request_options(headers: headers(), body: Jason.encode!(payload))) do
       {:ok, %{status: status, body: body}} when status in [200, 201] ->
         {:ok, extract_client(body)}
 
@@ -125,6 +229,17 @@ defmodule Slink.Accounts.Authx do
       {"content-type", "application/vnd.api+json"},
       {"accept", "application/vnd.api+json"}
     ]
+  end
+
+  # `:authx` may carry `req_options` (for example a `Req.Test` plug in tests).
+  defp request_options(opts) do
+    extra =
+      case Application.get_env(:slink, :authx) do
+        config when is_list(config) -> Keyword.get(config, :req_options, [])
+        _ -> []
+      end
+
+    Keyword.merge(@http_options ++ opts, extra)
   end
 
   defp extract_client(%{"data" => %{"id" => id, "attributes" => attrs}}) do

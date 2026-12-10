@@ -6,8 +6,23 @@ defmodule SlinkWeb.ExtensionAuthController do
 
   alias Slink.Accounts
   alias Slink.Accounts.User
+  alias Slink.Accounts.Authx
 
   @api_key_lifetime_days 7
+  @extension_info_cache_control "public, max-age=60"
+
+  @doc """
+  Describes this instance's extension provider configuration.
+
+  Always answers `200`: an unreachable or not-yet-registered Authx client is
+  reported as `auth.kind: "unconfigured"` so the extension can distinguish it
+  from an offline service.
+  """
+  def info(conn, _params) do
+    conn
+    |> put_resp_header("cache-control", @extension_info_cache_control)
+    |> json(Authx.extension_info())
+  end
 
   def authx(conn, params) do
     Logger.info("Authx extension authorization request started")
@@ -109,7 +124,7 @@ defmodule SlinkWeb.ExtensionAuthController do
   end
 
   defp validate_extension_redirect_uri(redirect_uri) do
-    allowed = Application.fetch_env!(:slink, :extension_oidc_redirect_uris)
+    allowed = Authx.get_browser_client!()["redirect_uris"]
 
     if redirect_uri in allowed do
       :ok
@@ -120,7 +135,7 @@ defmodule SlinkWeb.ExtensionAuthController do
   end
 
   defp exchange_and_register(request) do
-    case oidc_client().exchange(
+    case Authx.exchange_extension_info(
            request.code,
            request.state,
            request.nonce,
@@ -157,10 +172,6 @@ defmodule SlinkWeb.ExtensionAuthController do
       Logger.info("Authx extension user info rejected: missing subject/email or unverified email")
       {:error, :email_not_verified}
     end
-  end
-
-  defp oidc_client do
-    Application.get_env(:slink, :extension_oidc_client, Slink.Accounts.ExtensionOidc)
   end
 
   defp register_user(user_info, oauth_tokens) do

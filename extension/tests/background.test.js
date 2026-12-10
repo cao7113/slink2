@@ -19,6 +19,20 @@ const authxOrigins = { development: 'http://localhost:4000' };
 const extensionClientId = '00000000-0000-7000-8000-000000000006';
 const redirectUri = 'https://test.chromiumapp.org/';
 
+function extensionInfo(overrides = {}) {
+  return {
+    schema_version: 1,
+    auth: {
+      kind: 'authx_oidc',
+      issuer: authxOrigins.development,
+      authorization_endpoint: `${authxOrigins.development}/oidc/authorize`,
+      client_id: extensionClientId,
+      scopes: ['openid', 'email'],
+      ...overrides,
+    },
+  };
+}
+
 function credentials(token) {
   return {
     token,
@@ -173,6 +187,7 @@ describe('account authorization', () => {
   test('authorizes against Authx with PKCE, state and nonce', async () => {
     let authorizationUrl;
     let exchangeRequest;
+    let infoUrl;
 
     authFlow = async ({ url }) => {
       authorizationUrl = new URL(url);
@@ -181,6 +196,11 @@ describe('account authorization', () => {
     };
 
     fetchHandler = async (url, options) => {
+      if (url.pathname === '/api/extension/info') {
+        infoUrl = url;
+        return jsonResponse(extensionInfo());
+      }
+
       expect(url.pathname).toBe('/api/extension/authx');
       exchangeRequest = JSON.parse(options.body);
       return jsonResponse({
@@ -194,6 +214,7 @@ describe('account authorization', () => {
     const result = await send({ type: 'connect-account', environmentId: 'development' });
 
     expect(result.ok).toBe(true);
+    expect(infoUrl.origin).toBe(origins.development);
     expect(authorizationUrl.origin).toBe(authxOrigins.development);
     expect(authorizationUrl.pathname).toBe('/oidc/authorize');
     expect(authorizationUrl.searchParams.get('client_id')).toBe(extensionClientId);
@@ -216,12 +237,84 @@ describe('account authorization', () => {
     expect(Object.keys(sessionStorage)).toEqual([]);
   });
 
-  test('reports unconfigured Authx as a login failure', async () => {
+  test('uses the authorization endpoint and scopes returned by the service', async () => {
+    let authorizationUrl;
+
+    authFlow = async ({ url }) => {
+      authorizationUrl = new URL(url);
+      const state = authorizationUrl.searchParams.get('state');
+      return `${redirectUri}?code=code&state=${state}`;
+    };
+
+    fetchHandler = async (url) => {
+      if (url.pathname === '/api/extension/info') {
+        return jsonResponse(
+          extensionInfo({
+            issuer: 'https://authx.example.test',
+            authorization_endpoint: 'https://authx.example.test/custom/authorize',
+            client_id: 'rotated-client-id',
+            scopes: ['openid', 'email', 'profile'],
+          }),
+        );
+      }
+
+      return jsonResponse({
+        token: 'slink_new',
+        key_id: 'key-new',
+        expires_at: '2030-01-01T00:00:00Z',
+        user: { id: '1', email: 'person@example.test' },
+      });
+    };
+
+    const result = await send({ type: 'connect-account', environmentId: 'development' });
+
+    expect(result.ok).toBe(true);
+    expect(authorizationUrl.origin).toBe('https://authx.example.test');
+    expect(authorizationUrl.pathname).toBe('/custom/authorize');
+    expect(authorizationUrl.searchParams.get('client_id')).toBe('rotated-client-id');
+    expect(authorizationUrl.searchParams.get('scope')).toBe('openid email profile');
+  });
+
+  test('reports unconfigured login as a failure without starting authorization', async () => {
     await send({ type: 'set-environment', id: 'local-production' });
+
+    fetchHandler = async (url) => {
+      expect(url.origin).toBe(origins['local-production']);
+      return jsonResponse({ schema_version: 1, auth: { kind: 'unconfigured' } });
+    };
 
     expect(await send({ type: 'connect-account', environmentId: 'local-production' })).toEqual({
       ok: false,
       error: 'unconfigured',
+    });
+  });
+
+  test('fails without authorization when the configuration is unavailable', async () => {
+    fetchHandler = async () => {
+      throw new Error('offline');
+    };
+
+    expect(await send({ type: 'connect-account', environmentId: 'development' })).toEqual({
+      ok: false,
+      error: 'unavailable',
+    });
+  });
+
+  test('fails on an unknown provider or schema instead of falling back', async () => {
+    fetchHandler = async () =>
+      jsonResponse({ schema_version: 2, auth: { kind: 'authx_oidc' } });
+
+    expect(await send({ type: 'connect-account', environmentId: 'development' })).toEqual({
+      ok: false,
+      error: 'unavailable',
+    });
+
+    fetchHandler = async () =>
+      jsonResponse({ schema_version: 1, auth: { kind: 'broker' } });
+
+    expect(await send({ type: 'connect-account', environmentId: 'development' })).toEqual({
+      ok: false,
+      error: 'unavailable',
     });
   });
 

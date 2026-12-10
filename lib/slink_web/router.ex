@@ -97,6 +97,7 @@ defmodule SlinkWeb.Router do
   scope "/api", SlinkWeb do
     pipe_through :api
 
+    get "/extension/info", ExtensionAuthController, :info
     post "/extension/authx", ExtensionAuthController, :authx
     get "/extension/me", ExtensionAuthController, :me
     delete "/extension/session", ExtensionAuthController, :revoke

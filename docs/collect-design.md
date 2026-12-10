@@ -4,7 +4,7 @@
 > 状态：v1.2（2026-12-02）。按 URL 收藏与 Web 首页个人层编辑已落地；
 > 插件 API 后续阶段仍按本文规划；术语表见 1.1
 > 上游：[核心链接模型](links-model.md)、[URL 自动标题](url-title.md)
-> 相关：[浏览器插件](extension-collector.md)、[网站页面规划](pages.md)
+> 相关：[浏览器插件](extension.md)、[网站页面规划](pages.md)
 > 沿革：本文合并了 `collect-architecture.md`、`collect-multi-entry.md`、
 > `link-use-cases.md`（三份已删除，旧决策见第 15 节）
 
@@ -491,10 +491,6 @@ PATCH  /api/json/links/shared        改共享标题 / 描述 / 标签
 | `test/slink_web/api/links_commands_test.exs` | 传输资源契约 |
 | `test/slink_web/links/collect_url_test.exs` | HTTP 端点端到端：结构化参数、幂等、私有不泄漏、403 / 401、非法 URL |
 | `test/slink_web/live/links/default_live_test.exs` | 首页 scope / 收藏 / 取消的元素级断言 |
-
-遗留：插件文档 [extension-collector.md](extension-collector.md) 第 5.6 节的示例
-代码仍是旧路由 `/collect`、旧 action `:collect` 与 `Slink.Links.collect_url/3`，
-需要按本文第 6 节更新（插件自身行为未变，契约兼容）。
 
 ---
 

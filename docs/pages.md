@@ -5,7 +5,7 @@
 > [首页改版：链接融合页](home.md) 取代**（双 Tab → 单一融合列表），
 > 本文保留为 `/pages/*` 与迁移过程的历史记录
 > 上游：[项目概览](_overview.md)（人工维护，本文不修改它）
-> 相关：[核心链接模型](links-model.md)、[浏览器插件](extension-collector.md)、
+> 相关：[核心链接模型](links-model.md)、[浏览器插件](extension.md)、
 > [首页改版](home.md)、[顶部导航](navigation.md)
 
 ## 1. 背景
@@ -299,7 +299,7 @@ end
 
 - 文档平铺，没有入口；`_overview.md` 是人工维护，其他文档缺少状态标注；
 - `home.md` 记录的是即将被替换的 landing，容易和真实首页混淆；
-- `extension-collector.md` 已 800+ 行，方案、接口、测试、验收混在一起。
+- 插件文档已精简为单篇 [extension.md](extension.md)，方案、接口、测试不再混排。
 
 ### 8.2 本期落地
 
@@ -312,7 +312,7 @@ end
 
 ### 8.3 后续拆分
 
-- 插件文档拆为 `docs/extension/{overview,api,onboarding}.md`；
+- 插件文档已收敛为单篇 [extension.md](extension.md)，不再拆分；
 - `home.md` 的导航细节在 P5 后并入 `pages.md` 或新建 `docs/navigation.md`；
 - 文档目录暂不整体搬移，避免大范围链接失效；新增文档带类型/状态头即可。
 
@@ -353,7 +353,7 @@ end
 
 - [项目概览](_overview.md)
 - [核心链接模型](links-model.md)
-- [浏览器插件](extension-collector.md)
+- [浏览器插件](extension.md)
 - [首页改版：链接融合页](home.md)、[顶部导航](navigation.md)
 - 代码：`lib/slink/links/link.ex`、`lib/slink/links/user_link.ex`、
   `lib/slink_web/router.ex`、`lib/slink_web/components/layouts.ex`

@@ -1,12 +1,13 @@
 defmodule Slink.Secrets do
   use AshAuthentication.Secret
   alias Slink.Accounts.Authx
+  alias Slink.Accounts.User
 
   require Logger
 
   def secret_for(
         [:authentication, :tokens, :signing_secret],
-        Slink.Accounts.User,
+        User,
         _opts,
         _context
       ) do
@@ -15,7 +16,7 @@ defmodule Slink.Secrets do
 
   def secret_for(
         [:authentication, :strategies, :authx, key] = path,
-        Slink.Accounts.User,
+        User,
         _opts,
         _context
       )
