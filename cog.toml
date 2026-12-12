@@ -1,0 +1,48 @@
+# https://docs.cocogitto.io/reference/config.html
+
+tag_prefix = "v"
+# 优先从最新 SemVer Tag 开始解析变更，避免回溯早期未规范的初始提交
+from_latest_tag = true
+# 仅允许在 main 分支执行发版
+branch_whitelist = ["main"]
+ignore_merge_commits = true
+ignore_fixup_commits = false
+disable_changelog = false
+disable_bump_commit = false
+
+# pre = "alpha.*"
+# skip_ci = "[skip ci]"
+# skip_untracked = false
+
+# Hooks
+pre_bump_hooks = [
+    "echo 'bumping from {{latest|0.0.0}} to {{version|0.0.1}}'",
+    "mix test",
+    # 使用 {{version}} 占位符自动替换 mix.exs 或 Cargo.toml 中的版本号
+    "sed -i '' 's/version: \".*\"/version: \"{{version}}\"/' mix.exs",
+    "git add mix.exs",
+]
+post_bump_hooks = ["git push", "git push origin {{version_tag}}"]
+
+[changelog]
+# path = "CHANGELOG.md"
+# template = "default"
+# template = "full_hash"
+template = "remote"
+remote = "github.com"
+owner = "cao7113"
+repository = "slink2"
+authors = [{ username = "cao7113", signature = "Ryn Cao" }]
+
+# [commit_types]
+# feat = { changelog_title = "Features", order = 1 }
+# fix = { changelog_title = "Bug Fixes", order = 2 }
+# perf = { changelog_title = "Performance", order = 3 }
+# refactor = { changelog_title = "Refactoring", order = 4 }
+# chore = { changelog_title = "", omit_from_changelog = true }
+# ci = { changelog_title = "", omit_from_changelog = true }
+# style = { changelog_title = "", omit_from_changelog = true }
+# test = { changelog_title = "", omit_from_changelog = true }
+
+# https://docs.cocogitto.io/guide/bump.html#bump-profiles
+# [bump_profiles.hotfix]
